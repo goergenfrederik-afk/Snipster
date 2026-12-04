@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beispiel-Startseite: Gymnasium Musterbach (Mockup)</title>
+<style>
+:root{--red:#a31232;--ink:#1d2a36;--blue:#0f5379;--bg:#f6f8f8;--line:#d9e0e3}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;font:16px/1.6 "Open Sans",system-ui,-apple-system,Segoe UI,Arial,sans-serif;color:var(--ink);background:#fff;padding-bottom:64px}
+a{color:var(--red)}
+/* mockup notice */
+.notice{position:fixed;left:0;right:0;bottom:0;z-index:1000;background:#222;color:#fff;font:600 14px/1.4 Arial,sans-serif;text-align:center;padding:10px 14px;box-shadow:0 -2px 8px rgba(0,0,0,.3)}
+.notice b{background:#d40000;padding:2px 8px;border-radius:3px;margin-right:6px}
+/* header */
+header{position:sticky;top:0;z-index:500;margin:8px;background:var(--red);border-radius:10px;color:#fff}
+.bar{max-width:1100px;margin:auto;display:flex;align-items:center;justify-content:space-between;padding:10px 18px}
+.logo{display:flex;align-items:center;gap:10px;color:#fff;text-decoration:none}
+.logo svg{width:64px;height:auto}
+.logo span{font-weight:700;letter-spacing:.06em;font-size:13px;line-height:1.2;text-transform:uppercase}
+nav ul{list-style:none;margin:0;padding:0}
+nav>ul{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+nav a{color:#fff;text-decoration:none;text-transform:uppercase;font-size:13px;letter-spacing:.03em;padding:10px 12px;display:block;border-radius:6px}
+nav li{position:relative}
+nav li:hover>a,nav li:focus-within>a,nav a.cur{background:rgba(255,255,255,.18)}
+nav li ul{display:none;position:absolute;top:100%;left:0;min-width:210px;background:#fff;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.25);padding:6px;z-index:10}
+nav li ul a{color:var(--ink);text-transform:none;font-size:14px}
+nav li ul a:hover{background:var(--bg)}
+nav li:hover>ul,nav li.open>ul{display:block}
+.burger{display:none;background:none;border:0;color:#fff;font-size:28px;cursor:pointer}
+@media(max-width:820px){
+ .burger{display:block}
+ nav{display:none;position:absolute;left:0;right:0;top:100%;background:var(--red);border-radius:0 0 10px 10px;padding:6px 12px 12px}
+ nav.show{display:block}
+ nav>ul{flex-direction:column}
+ nav li ul{position:static;display:none;box-shadow:none;background:rgba(255,255,255,.12);margin-left:10px}
+ nav li ul a{color:#fff}
+ nav li.open>ul{display:block}
+}
+/* content */
+main{max-width:1000px;margin:24px auto;padding:0 12px}
+.panel{background:var(--bg);border-radius:10px;padding:28px}
+h1,h2,h3{color:var(--blue);line-height:1.25}
+h1{text-align:center;font-size:2rem;margin:.2em 0 .6em}
+.hero{height:340px;border-radius:6px;background:
+ linear-gradient(135deg,#7fb3c8 0%,#c9dfe8 45%,#e9c7b0 100%);position:relative;overflow:hidden}
+.hero::before{content:"";position:absolute;left:8%;right:8%;bottom:0;height:46%;background:#b5503a;clip-path:polygon(0 100%,0 45%,18% 45%,18% 20%,45% 20%,45% 40%,70% 40%,70% 25%,100% 25%,100% 100%)}
+.hero::after{content:"Platzhalter-Foto";position:absolute;top:12px;left:14px;background:rgba(255,255,255,.8);padding:2px 10px;border-radius:4px;font-size:12px}
+h2.big{text-align:center;font-weight:400;font-size:1.9rem;margin:1.4em 0 .6em}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px}
+.card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:18px}
+.card h3{margin:.1em 0 .4em;color:var(--red);font-size:1.15rem}
+.card p{margin:.3em 0;font-size:.95rem}
+.btn{display:inline-block;background:#00a28d;color:#fff;text-decoration:none;padding:10px 18px;border-radius:6px;font-weight:600;margin-top:8px;border:0;cursor:pointer;font-size:15px}
+.btn:hover{filter:brightness(.92)}
+hr{border:0;border-top:1px solid var(--line);margin:28px 0}
+.news{display:grid;grid-template-columns:260px 1fr;gap:22px;align-items:start}
+@media(max-width:700px){.news{grid-template-columns:1fr}}
+.ph{border-radius:6px;aspect-ratio:4/3;display:grid;place-items:center;color:#fff;font-size:13px}
+.p1{background:linear-gradient(135deg,#d97b5b,#a31232)}
+.p2{background:linear-gradient(135deg,#5b9bd9,#0f5379)}
+.p3{background:linear-gradient(135deg,#7bbf8a,#2f6b3d)}
+.p4{background:linear-gradient(135deg,#e0b44a,#a36a12)}
+.news h2{margin:0 0 .3em;font-size:1.3rem}
+.date{font-size:.8rem;color:#6b7a85;margin:0 0 .4em}
+/* poster */
+.poster-wrap{text-align:center;margin:22px 0}
+.poster-tag{display:inline-block;background:#d40000;color:#fff;font:700 12px Arial;padding:3px 10px;border-radius:3px;margin-bottom:6px}
+.poster{background:#fff;border:3px dashed #d40000;max-width:780px;margin:auto;padding:26px 28px 20px;text-align:left;color:#111;font-family:Roboto,Arial,sans-serif}
+.pt{display:flex;justify-content:space-between;gap:18px;align-items:flex-start}
+.poster h3.t{color:#111;font-size:clamp(20px,3.6vw,31px);margin:0;line-height:1.15}
+.poster .sh{font:900 clamp(15px,2.4vw,20px)/1.1 Impact,Arial Narrow,sans-serif;margin:.5em 0 .1em;text-transform:uppercase}
+.poster .ss{font-weight:700;font-size:13px;line-height:1.3;border-bottom:2px solid #e21e1e;padding-bottom:12px;display:inline-block;padding-right:60px}
+.badge{border:2px solid #111;border-radius:6px;font-size:11px;font-weight:700;min-width:130px}
+.badge div{display:flex}.badge span{padding:2px 6px}.badge .b{background:#111;color:#fff}
+.plogo{text-align:center;font-size:11px;letter-spacing:.14em;font-weight:700}
+.three{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-top:20px}
+@media(max-width:620px){.three{grid-template-columns:1fr}.pt{flex-direction:column}}
+.box{border:2px solid #111;border-radius:6px 6px 8px 8px;padding:12px 14px;font-size:13px;position:relative;background:#fff}
+.box.r{border-color:#e21e1e}
+.box h4{margin:0 0 8px;font-size:14px;display:flex;gap:8px;align-items:center;border-bottom:2px solid #e21e1e;padding-bottom:6px}
+.n{flex:none;width:22px;height:22px;border-radius:50%;background:#111;color:#fff;display:grid;place-items:center;font-size:12px}
+.box.r .n{background:#e21e1e}
+.box ul{margin:0;padding-left:18px}.box li{margin:4px 0}
+.box .heart{text-align:center;font-size:36px;color:#e21e1e;margin:4px 0}
+.box .strong{font-weight:700;line-height:1.35}
+.foot{text-align:center;font-weight:800;font-size:clamp(18px,3vw,26px);margin-top:18px;display:flex;align-items:center;gap:14px}
+.foot::before,.foot::after{content:"";flex:1;border-top:3px solid #e21e1e}
+/* footer */
+footer{background:var(--blue);color:#fff;margin-top:40px;padding:34px 12px}
+.fcols{max-width:1000px;margin:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:24px;font-size:14px}
+footer h3{color:#fff;margin:0 0 8px;font-size:1rem}footer a{color:#cfe6f2}
+#top{position:fixed;right:16px;bottom:78px;width:44px;height:44px;border-radius:8px;border:0;background:rgba(60,60,60,.7);color:#fff;font-size:22px;cursor:pointer;display:none}
+</style>
+</head>
+<body>
+<div class="notice"><b>FAKE</b>Beispiel-Seite für eine Präsentation – erfundene Schule „Gymnasium Musterbach“, keine echte Website.</div>
+
+<header>
+ <div class="bar">
+  <a class="logo" href="#">
+   <svg viewBox="0 0 120 60" aria-hidden="true"><path d="M60 30C48 6 12 6 12 30s36 24 48 0 48-24 48 0-36 24-48 0z" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round"/></svg>
+   <span>Gymnasium<br>Musterbach</span>
+  </a>
+  <button class="burger" aria-label="Menü" id="burger">☰</button>
+  <nav id="nav">
+   <ul>
+    <li><a class="cur" href="#">Home</a></li>
+    <li><a href="#aktuelles">Aktuelles</a>
+     <ul><li><a href="#speiseplan">Speiseplan</a></li><li><a href="#termine">Termine</a></li><li><a href="#vertretung">Vertretungsplan</a></li><li><a href="#archiv">Archiv</a></li></ul></li>
+    <li><a href="#schule">Die Schule</a>
+     <ul><li><a href="#stufen">Stufen</a></li><li><a href="#leitbild">Leitbild</a></li><li><a href="#kinderschutz">Kinderschutz</a></li><li><a href="#sozial">Soziales Lernen</a></li></ul></li>
+    <li><a href="#faecher">Fächer</a>
+     <ul><li><a href="#deutsch">Deutsch</a></li><li><a href="#mathe">Mathematik</a></li><li><a href="#sprachen">Fremdsprachen</a></li><li><a href="#kunst">Kunst &amp; Musik</a></li></ul></li>
+    <li><a href="#menschen">Menschen</a></li>
+    <li><a href="#service">Service</a></li>
+   </ul>
+  </nav>
+ </div>
+</header>
+
+<main>
+ <div class="panel">
+  <h1>Willkommen am Gymnasium Musterbach</h1>
+  <div class="hero" role="img" aria-label="Platzhalter für ein Schulfoto"></div>
+
+  <h2 class="big">Informationen zur Anmelderunde 2027</h2>
+  <div class="cards">
+   <div class="card"><h3>Informationsabend</h3><p>Für Eltern der 4. Klassen: Überblick über Schulprofil und Ablauf.</p><p><b>Do, 14.01.2027, 19:00 Uhr</b></p></div>
+   <div class="card"><h3>Tag der offenen Tür</h3><p>Lernen Sie unsere Fachräume und Lehrkräfte kennen.</p><p><b>Sa, 23.01.2027, 10–13 Uhr</b></p></div>
+   <div class="card"><h3>Anmeldung zur 5. Klasse</h3><p>Die Anmeldewoche ist im Februar. Bitte vereinbaren Sie Beratungstermine.</p><button class="btn" data-msg="Dies ist nur ein Beispiel: hier würde ein Terminformular erscheinen.">Termin anfragen</button></div>
+   <div class="card"><h3>Weitere Informationen</h3><p>Infobroschüre und Kinder-Broschüre zum Download.</p><button class="btn" data-msg="Dies ist nur ein Beispiel: hier würde ein PDF heruntergeladen.">Download</button></div>
+  </div>
+
+  <hr>
+
+  <!-- Poster article: first news item -->
+  <article class="news" id="courage">
+   <div class="ph p1">Platzhalter-Foto</div>
+   <div>
+    <h2>Das Gymnasium Musterbach wird „Schule ohne Rassismus – Schule mit Courage“</h2>
+    <p class="date">Beispiel-Meldung · 06.10.2026</p>
+    <p>Wir feiern einen besonderen Meilenstein: Unsere Schule wird in das Netzwerk „Schule ohne Rassismus – Schule mit Courage“ aufgenommen. Beiträge der Diversity-AG, Musik und die offizielle Aufnahme stehen auf dem Programm.</p>
+    <p>Gegen Rassismus zu sein, ist selbstverständlich. Die eigentliche Herausforderung liegt in der Courage: hinzuschauen, zu widersprechen und selbst zu handeln.</p>
+   </div>
+  </article>
+
+  <div class="poster-wrap">
+   <span class="poster-tag">FAKE – MOCKUP-PLAKAT</span>
+   <div class="poster">
+    <div class="pt">
+     <div>
+      <h3 class="t">Gymnasium Musterbach –<br>Schule ohne Rassismus –<br>Schule mit Courage</h3>
+      <div class="sh">Hinschauen statt wegsehen!</div>
+      <div class="ss">Courage beginnt im Kopf<br>und findet im Alltag statt</div>
+     </div>
+     <div>
+      <div class="plogo">GYMNASIUM<br>MUSTERBACH</div>
+      <div class="badge" style="margin-top:10px"><div><span class="b">Schule</span><span>ohne Rassismus</span></div><div><span>Schule</span><span class="b">mit Courage</span></div></div>
+     </div>
+    </div>
+    <div class="three">
+     <div class="box"><h4><span class="n">1</span>Was ist das?</h4><ul><li>Courage bedeutet, für andere einzustehen.</li><li>Schule mit Courage: nicht wegsehen, sondern handeln.</li><li>Rassismus: Menschen abwerten oder ausschließen.</li></ul></div>
+     <div class="box"><h4><span class="n">2</span>Was können wir dagegen machen?</h4><ul><li>Vorfälle bei Lehrkräften oder Vertrauenspersonen melden.</li><li>Nicht schweigen, sondern klar Stellung beziehen.</li><li>Betroffene unterstützen und ernst nehmen.</li><li>Gemeinsam für Respekt eintreten.</li></ul></div>
+     <div class="box r"><h4><span class="n">3</span>Du kannst mitmachen</h4><div class="heart">♥</div><div class="strong">Hinschauen. Zuhören.<br>Respekt zeigen.<br>Eingreifen, wenn es sicher möglich ist.<br>Unterstützung holen.</div></div>
+    </div>
+    <div class="foot">Courage beginnt im Alltag.</div>
+   </div>
+  </div>
+
+  <hr>
+  <article class="news" id="aktuelles"><div class="ph p2">Platzhalter-Foto</div><div><h2>Basketball-Team erreicht die Landesrunde</h2><p class="date">Beispiel-Meldung · 28.11.2026</p><p>Nach einem spannenden Turniertag zog die Mannschaft der Wettkampfklasse U14 in die nächste Runde ein. Wir gratulieren!</p></div></article>
+  <hr>
+  <article class="news"><div class="ph p3">Platzhalter-Foto</div><div><h2>Weihnachtskonzert am 15.12.2026</h2><p class="date">Beispiel-Meldung · 20.11.2026</p><p>Chor, Orchester und Bigband laden zum traditionellen Konzert in die Stadtkirche ein. Der Eintritt ist frei.</p></div></article>
+  <hr>
+  <article class="news"><div class="ph p4">Platzhalter-Foto</div><div><h2>Interaktive Präventionsausstellung zu Gast</h2><p class="date">Beispiel-Meldung · 12.11.2026</p><p>Die Jahrgänge 8 und 9 haben die Ausstellung besucht und mit Fachkräften über Respekt und Verantwortung gesprochen.</p></div></article>
+  <p style="text-align:center"><button class="btn" data-msg="Dies ist nur ein Beispiel: hier würde das Archiv mit älteren Meldungen erscheinen.">Weitere Meldungen im Archiv</button></p>
+ </div>
+</main>
+
+<footer>
+ <div class="fcols">
+  <div><h3>Kontakt</h3><p>Gymnasium Musterbach<br>Beispielweg 1<br>00000 Musterstadt<br>Tel. 000 / 000 000</p></div>
+  <div><h3>Service</h3><p><a href="#vertretung">Vertretungsplan</a><br><a href="#speiseplan">Speiseplan</a><br><a href="#termine">Termine</a></p></div>
+  <div><h3>Rechtliches</h3><p><a href="#impressum">Impressum</a><br><a href="#datenschutz">Datenschutz</a><br>Erfundene Schule – Mockup.</p></div>
+ </div>
+</footer>
+
+<button id="top" aria-label="Nach oben">⌃</button>
+<div id="toast" style="position:fixed;left:50%;bottom:80px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:8px;display:none;max-width:90%;z-index:2000;font-size:14px"></div>
+
+<script>
+var nav=document.getElementById('nav');
+document.getElementById('burger').onclick=function(){nav.classList.toggle('show')};
+document.querySelectorAll('nav li > ul').forEach(function(u){
+  var li=u.parentNode, a=li.querySelector(':scope > a');
+  a.addEventListener('click',function(e){
+    if(window.innerWidth<=820 && !li.classList.contains('open')){e.preventDefault();li.classList.add('open')}
+  });
+});
+var top_=document.getElementById('top');
+addEventListener('scroll',function(){top_.style.display=scrollY>400?'block':'none'});
+top_.onclick=function(){scrollTo({top:0,behavior:'smooth'})};
+var toast=document.getElementById('toast'),tt;
+document.querySelectorAll('[data-msg]').forEach(function(b){b.onclick=function(){
+  toast.textContent=b.dataset.msg;toast.style.display='block';clearTimeout(tt);tt=setTimeout(function(){toast.style.display='none'},3200)}});
+</script>
+</body>
+</html>
