@@ -1,0 +1,8 @@
+{
+  "name": "vibeedit",
+  "version": "1.0.0",
+  "description": "Vibeediting: Video-Editor mit Live-Vorschau, den du per Chat steuerst.",
+  "private": true,
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}
