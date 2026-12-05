@@ -1,6 +1,6 @@
 'use strict';
 /* Vibeedit – Editor-Oberfläche */
-const { TYPES, normalize, normalizeLayer, uid, num, clamp, DEFAULT_FILTER } = VEModel;
+const { TYPES, EFFECTS, normalize, normalizeLayer, uid, num, clamp, DEFAULT_FILTER, parseWord, editSegmentWords } = VEModel;
 const { renderFrame } = VERender;
 const $ = (id) => document.getElementById(id);
 const TOKEN = window.VE_TOKEN;
@@ -11,6 +11,7 @@ const api = (p, body) => fetch(p, { method: 'POST', headers: H, body: JSON.strin
 const st = {
   project: VEModel.defaultProject(), rev: 0, video: null, canUndo: false, canRedo: false, agents: [], activity: [], ffmpeg: false,
   stats: {}, setup: null, exportDir: '', selected: null, loadedRev: null, loop: true, exportJob: null, inspDirty: false,
+  chat: [], live: { listening: [], live: [], queued: 0 }, job: null, whisper: false, compare: false, localProg: null, exportProg: null,
 };
 
 const video = document.createElement('video'); video.playsInline = true; video.preload = 'auto';
@@ -76,15 +77,20 @@ function connect() {
   on('video-meta', (v) => { st.video = v; renderDoc(); });
   on('ffmpeg', () => { st.ffmpeg = true; renderConnect(); });
   on('cmd', handleCmd);
+  on('chat', upsertChat);
+  on('chat-reset', () => { st.chat = []; renderChat(); });
+  on('live', (l) => { st.live = l; renderLive(); renderConnect(); });
+  on('job', (j) => { st.job = j; jobChanged(); });
+  on('whisper', () => { st.whisper = true; renderConnect(); });
   es.onopen = () => document.body.classList.remove('offline');
   es.onerror = () => document.body.classList.add('offline');
 }
 
 function applyState(d) {
-  Object.assign(st, { video: d.video, canUndo: d.canUndo, canRedo: d.canRedo, agents: d.agents, activity: d.activity || [], ffmpeg: d.ffmpeg, stats: d.stats || {}, setup: d.setup, exportDir: d.exportDir });
+  Object.assign(st, { video: d.video, canUndo: d.canUndo, canRedo: d.canRedo, agents: d.agents, activity: d.activity || [], ffmpeg: d.ffmpeg, stats: d.stats || {}, setup: d.setup, exportDir: d.exportDir, chat: d.chat || [], live: d.live || st.live, version: d.version, job: d.job && d.job.status === 'running' ? d.job : null, whisper: d.whisper });
   if (!st.video || st.video.rev !== st.loadedRev) loadVideo();
   setProject(d.project, d.rev);
-  updateUndo(); renderAgents(); renderStats(); renderFeed(); renderConnect(); renderDoc();
+  updateUndo(); renderAgents(); renderStats(); renderFeed(); renderConnect(); renderDoc(); renderChat(); renderLive(); jobChanged();
 }
 
 function setProject(p, rev) {
@@ -96,6 +102,8 @@ function setProject(p, rev) {
   renderLayers(); renderTimeline();
   if (document.activeElement && $('inspector').contains(document.activeElement)) st.inspDirty = true; else renderInspector();
   $('speedPill').hidden = st.project.speed === 1; $('speedPill').textContent = st.project.speed + '×';
+  $('bCompare').hidden = !st.project.enhance.enabled || !st.loadedRev;
+  renderFxState();
   api('/api/ui/ack', { cid: CID, rev, videoRev: st.loadedRev });
 }
 
@@ -134,7 +142,7 @@ function renderDoc() {
 /* ───────── Wiedergabe ───────── */
 function drawNow() {
   if (!st.loadedRev) return;
-  renderFrame(ctx, video, video.currentTime, st.project, canvas.width, canvas.height, { duration: dur() });
+  renderFrame(ctx, video, video.currentTime, st.project, canvas.width, canvas.height, { duration: dur(), compare: st.compare ? 0.5 : 0 });
 }
 function loop() {
   if (st.loadedRev) {
@@ -142,9 +150,10 @@ function loop() {
       if (video.currentTime >= trimEnd() - 0.01) { if (st.loop) video.currentTime = trimStart(); else video.pause(); }
       else if (video.currentTime < trimStart() - 0.05) video.currentTime = trimStart();
     }
-    drawNow();
+    if (!st.exporting || !video.paused) drawNow();
     updatePlayhead();
   }
+  tickRing();
   requestAnimationFrame(loop);
 }
 function updatePlayhead() {
@@ -200,6 +209,9 @@ const ADD = [
   ['line', 'Pfeil', (t, d) => ({ name: 'Pfeil', x1: 0.3, y1: 0.65, x2: 0.6, y2: 0.45, arrow: true, color: '#ffd400', width: 0.006, start: t, end: Math.min(d, t + 3) })],
   ['zoom', 'Kamera-Zoom', (t, d) => ({ name: 'Zoom', x: 0.5, y: 0.5, scale: 1.6, fade: 0.5, start: t, end: Math.min(d, t + 2.5) })],
   ['progress', 'Fortschrittsbalken', (t, d) => ({ name: 'Fortschritt', position: 'top', color: '#7c5cff', height: 0.006, start: 0, end: d })],
+  ['sticker', 'Sticker / Emoji', (t, d) => ({ name: 'Sticker', emoji: '🔥', x: 0.8, y: 0.25, size: 0.12, anim: 'pop', loop: 'float', start: t, end: Math.min(d, t + 3) })],
+  ['lowerthird', 'Bauchbinde', (t, d) => ({ name: 'Bauchbinde', title: 'Dein Name', subtitle: 'Was du machst', color: '#7c5cff', start: t, end: Math.min(d, t + 4) })],
+  ['effect', 'Effekt', (t, d) => ({ name: 'Glitch', kind: 'glitch', intensity: 0.6, start: t, end: Math.min(d, t + 1.5) })],
 ];
 function buildAddMenu() {
   const m = $('addMenu');
@@ -268,12 +280,15 @@ function renderInspector() {
       const bgC = el('input', { type: 'color', value: /^#[0-9a-f]{6}$/i.test(L.bg) ? L.bg : '#ffffff' });
       bgOn.onchange = () => { L.bg = bgOn.checked ? bgC.value : null; if (bgOn.checked && (L.color || '#ffffff').toLowerCase() === '#ffffff') L.color = '#111111'; commit(c, false); };
       bgC.onchange = () => { if (bgOn.checked) { L.bg = bgC.value; commit(c, false); } };
-      box.append(field('Hintergrund', bgOn, bgC), seg(L, 'anim', 'Animation', [['pop', 'Pop'], ['fade', 'Fade'], ['slide', 'Slide'], ['typewriter', 'Tippen']], c, 'pop'),
+      box.append(field('Hintergrund', bgOn, bgC), selectField(L, 'font', 'Schrift', FONT_OPTS, c, 'sans'), selectField(L, 'anim', 'Animation rein', ANIM_IN, c, 'pop'), selectField(L, 'out', 'Animation raus', ANIM_OUT, c, ''),
+        toggle(L, 'glow', 'Leuchten', c), gradientField(L, c),
         slider(L, 'x', 0, 1, 0.005, 'Position X', c), slider(L, 'y', 0, 1, 0.005, 'Position Y', c), el('div', { class: 'muted', style: 'font-size:11.5px' }, 'Tipp: In der Vorschau ziehen zum Verschieben.'));
       break;
     }
     case 'captions':
-      sec('Stil'); box.append(slider(L, 'size', 0.03, 0.1, 0.002, 'Größe', c), slider(L, 'y', 0.1, 0.95, 0.005, 'Höhe', c), color(L, 'color', 'Farbe', '#ffffff', c), color(L, 'highlightColor', 'Aktiv', '#ffd400', c), toggle(L, 'box', 'Box-Stil', c), toggle(L, 'uppercase', 'GROSS', c, true));
+      sec('Stil'); box.append(selectField(L, 'style', 'Stil', CAP_STYLES, c, L.box ? 'box' : 'tiktok'), slider(L, 'size', 0.03, 0.1, 0.002, 'Größe', c), slider(L, 'y', 0.1, 0.95, 0.005, 'Höhe', c), color(L, 'color', 'Farbe', '#ffffff', c), color(L, 'highlightColor', 'Aktiv', '#ffd400', c), toggle(L, 'uppercase', 'GROSS', c, (L.style || '') !== 'minimal'), selectField(L, 'font', 'Schrift', FONT_OPTS, c, 'sans'));
+      sec('Texte & Wörter'); box.append(el('div', { class: 'muted', style: 'font-size:11.5px' }, 'Klick auf ein Wort: unterstreichen, hervorheben, entfernen …'), segEditor(L));
+      box.append(el('div', { class: 'btnrow' }, el('button', { onclick: () => { const t = video.currentTime; L.segments = [...(L.segments || []), { start: +t.toFixed(2), end: +Math.min(dur(), t + 2).toFixed(2), text: 'Neuer Untertitel' }]; commit('Untertitel hinzugefügt'); } }, '＋ Untertitel hier'), el('button', { onclick: () => runAutoCaptions() }, '🎙️ Aus Ton erzeugen')));
       break;
     case 'highlight':
       sec('Stil'); box.append(color(L, 'color', 'Farbe', '#ff2d2d', c), slider(L, 'alpha', 0, 1, 0.05, 'Deckkraft', c), seg(L, 'shape', 'Form', [['box', 'Box'], ['ellipse', 'Oval'], ['outline', 'Rahmen'], ['brackets', 'Ecken']], c, 'box'));
@@ -299,6 +314,32 @@ function renderInspector() {
     case 'progress':
       sec('Stil'); box.append(color(L, 'color', 'Farbe', '#7c5cff', c), seg(L, 'position', 'Position', [['top', 'Oben'], ['bottom', 'Unten']], c, 'bottom'), slider(L, 'height', 0.002, 0.03, 0.001, 'Höhe', c, (v) => (+v * 1000).toFixed(0)));
       break;
+    case 'sticker': {
+      sec('Sticker');
+      const em = el('input', { value: L.emoji || '🔥', style: 'font-size:18px' }); em.onchange = () => { L.emoji = em.value; commit('Sticker geändert', false); };
+      box.append(field('Emoji / Text', em), el('div', { class: 'words' }, ...STICKERS.map((e) => el('span', { class: 'word', style: 'font-size:16px', onclick: () => { L.emoji = e; commit('Sticker geändert', false); } }, e))),
+        slider(L, 'size', 0.04, 0.4, 0.005, 'Größe', c), selectField(L, 'anim', 'Animation rein', ANIM_IN.filter(([v]) => !['typewriter', 'wave', 'glitch'].includes(v)), c, 'pop'), selectField(L, 'loop', 'Bewegung', LOOPS, c, ''), selectField(L, 'out', 'Animation raus', ANIM_OUT, c, ''),
+        slider(L, 'rotate', -45, 45, 1, 'Drehung', c, (v) => Math.round(v) + '°'), slider(L, 'x', 0, 1, 0.005, 'Position X', c), slider(L, 'y', 0, 1, 0.005, 'Position Y', c));
+      break;
+    }
+    case 'lowerthird': {
+      sec('Bauchbinde');
+      const ti = el('input', { value: L.title || '' }); ti.oninput = () => { L.title = ti.value; drawNow(); }; ti.onchange = () => commit('Bauchbinde geändert', false);
+      const su = el('input', { value: L.subtitle || '' }); su.oninput = () => { L.subtitle = su.value; drawNow(); }; su.onchange = () => commit('Bauchbinde geändert', false);
+      box.append(field('Titel', ti), field('Untertitel', su), color(L, 'color', 'Akzent', '#7c5cff', c), slider(L, 'size', 0.02, 0.07, 0.001, 'Größe', c), selectField(L, 'font', 'Schrift', FONT_OPTS, c, 'sans'), slider(L, 'x', 0, 0.9, 0.005, 'Position X', c), slider(L, 'y', 0.05, 0.95, 0.005, 'Position Y', c));
+      break;
+    }
+    case 'effect': {
+      sec('Effekt');
+      box.append(selectField(L, 'kind', 'Art', Object.entries(EFFECTS), c, 'flash'), slider(L, 'intensity', 0, 1, 0.01, 'Stärke', c));
+      if (L.kind === 'grade') box.append(selectField(L, 'look', 'Look', LOOK_OPTS, c, 'bw'));
+      if (L.kind === 'fadeblack') box.append(seg(L, 'dir', 'Richtung', [['dip', 'Durch Schwarz'], ['in', 'Einblenden'], ['out', 'Ausblenden']], c, 'dip'));
+      if (L.kind === 'zoompulse') box.append(slider(L, 'bpm', 60, 180, 1, 'Takt (BPM)', c, (v) => Math.round(v)));
+      if (L.kind === 'letterbox') box.append(slider(L, 'amount', 0.04, 0.25, 0.005, 'Balken', c));
+      if (['flash', 'fadeblack', 'lightleak', 'speedlines'].includes(L.kind)) box.append(color(L, 'color', 'Farbe', L.kind === 'fadeblack' ? '#000000' : L.kind === 'lightleak' ? '#ff7a2f' : '#ffffff', c));
+      if (L.kind === 'hearts') { const em = el('input', { value: L.emoji || '❤️' }); em.onchange = () => { L.emoji = em.value; commit(c, false); }; box.append(field('Emoji', em)); }
+      break;
+    }
     case 'zoom':
       if (!(L.track && L.track.length)) { sec('Kamera'); box.append(slider(L, 'scale', 1, 4, 0.05, 'Zoom', c, (v) => (+v).toFixed(2) + '×'), slider(L, 'x', 0, 1, 0.005, 'Mitte X', c), slider(L, 'y', 0, 1, 0.005, 'Mitte Y', c)); }
       else box.append(el('div', { class: 'muted' }, `Kamerafahrt mit ${L.track.length} Keyframes.`));
@@ -316,6 +357,7 @@ function renderInspector() {
 function renderGlobal(box) {
   $('inspTitle').textContent = 'Look & Tempo';
   const f = st.project.filter, c = 'Look angepasst';
+  box.append(boostCard());
   box.append(el('div', { class: 'section-t' }, 'Farbe & Look'),
     slider(f, 'brightness', 0, 2, 0.01, 'Helligkeit', c), slider(f, 'contrast', 0, 2, 0.01, 'Kontrast', c), slider(f, 'saturate', 0, 3, 0.01, 'Sättigung', c),
     slider(f, 'vignette', 0, 1, 0.01, 'Vignette', c), slider(f, 'grayscale', 0, 1, 0.01, 'Schwarz-Weiß', c), slider(f, 'sepia', 0, 1, 0.01, 'Sepia', c),
@@ -453,7 +495,11 @@ function canvasDrag() {
 function renderAgents() {
   const box = $('agents'); box.innerHTML = '';
   if (!st.agents.length) { box.append(el('div', { class: 'agent none', onclick: () => openTab('connect') }, el('span', { class: 'dot' }), 'KI nicht verbunden')); return; }
-  for (const a of st.agents) box.append(el('div', { class: `agent ${a.kind}${a.busy ? ' busy' : ''}`, title: `${a.name} ist über MCP verbunden` }, el('span', { class: 'av' }, avatarTxt(a.name)), a.name, el('span', { class: 'dot' })));
+  const lv = st.live || {};
+  for (const a of st.agents) {
+    const live = (lv.listening || []).includes(a.name) || (lv.live || []).includes(a.name);
+    box.append(el('div', { class: `agent ${a.kind}${a.busy ? ' busy' : ''}`, title: `${a.name} ist über MCP verbunden${live ? ' und hört auf den Chat (Live-Modus)' : ''}`, onclick: () => openTab('chat') }, el('span', { class: 'av' }, avatarTxt(a.name)), a.name, live ? el('span', { class: 'ear' }, 'LIVE') : null, el('span', { class: 'dot' })));
+  }
 }
 let workTimer;
 function setWorking(b) {
@@ -506,6 +552,7 @@ function upsertActivity(a) {
   if (old) old.replaceWith(card(full)); else renderFeed();
   renderStats();
   if (full.kind === 'export') {
+    st.exportProg = full.status === 'running' ? { pct: (full.progress || 0) * 100, msg: full.detail || 'Export läuft…' } : null;
     $('exportBar').style.width = full.status === 'running' ? Math.round((full.progress || 0) * 100) + '%' : '0';
     $('exportLabel').textContent = full.status === 'running' ? `Export ${Math.round((full.progress || 0) * 100)} %` : 'Exportieren';
     if (full.status === 'done' && i >= 0) toast(`Export fertig: <b>${esc(full.detail.split('/').pop())}</b>`, { ms: fmtMs(full.ms && full.ms.total), action: { label: 'Im Finder zeigen', fn: () => api('/api/ui/reveal', { path: full.detail }) }, timeout: 9000 });
@@ -531,6 +578,13 @@ function renderConnect() {
   const q = (x) => JSON.stringify(x);
   const is = (k) => st.agents.some((a) => a.kind === k);
   const wrap = el('div', { class: 'connect' });
+  const lv = st.live || {}, row = (okv, txt) => el('div', { class: okv ? 'status-ok' : 'status-no', style: 'font-size:12.5px;margin:3px 0' }, (okv ? '✅ ' : '○ ') + txt);
+  wrap.append(el('div', { class: 'cbox' }, el('h4', {}, '🔌 Verbindung prüfen'),
+    row(true, `Vibeedit-Server läuft (Version ${esc(st.version || '')})`),
+    row(st.agents.length > 0, st.agents.length ? `Verbunden: ${st.agents.map((a) => a.name).join(', ')}` : 'Keine KI verbunden – Claude/Codex nach dem Einrichten neu starten'),
+    row((lv.listening || []).length + (lv.live || []).length > 0, (lv.listening || []).length + (lv.live || []).length ? 'Live-Modus aktiv – der Chat wird bearbeitet' : 'Live-Modus aus – im Chat-Tab steht, wie du ihn startest'),
+    row(st.ffmpeg, st.ffmpeg ? 'ffmpeg: MP4-Export mit Ton + Quality Booster' : 'ffmpeg fehlt (brew install ffmpeg)'),
+    row(st.whisper, st.whisper ? 'whisper.cpp: Auto-Untertitel bereit' : 'Auto-Untertitel: brew install whisper-cpp')));
   wrap.append(el('div', { class: 'cbox' }, el('h4', {}, '🚀 Automatisch einrichten'), el('p', {}, 'Im Terminal im Vibeedit-Ordner ausführen – trägt Vibeedit in Claude Desktop, Claude Code und Codex ein:'), codeBox(`cd ${q(s.dir)} && npm run setup`)));
   wrap.append(el('div', { class: 'cbox' }, el('h4', {}, el('span', { class: 'av' }, 'C'), 'Claude Desktop-App', el('span', { class: is('claude') ? 'status-ok' : 'status-no' }, is('claude') ? '● verbunden' : '○ nicht verbunden')),
     el('p', {}, 'In „Einstellungen → Entwickler → Konfiguration bearbeiten“ (claude_desktop_config.json) eintragen, dann Claude neu starten:'),
@@ -538,34 +592,16 @@ function renderConnect() {
   wrap.append(el('div', { class: 'cbox' }, el('h4', {}, el('span', { class: 'av' }, 'CC'), 'Claude Code'), el('p', {}, 'Einmal im Terminal:'), codeBox(`claude mcp add vibeedit -s user -- ${q(s.node)} ${q(s.mcp)}`)));
   wrap.append(el('div', { class: 'cbox' }, el('h4', {}, el('span', { class: 'av codex' }, 'Cx'), 'Codex (ChatGPT)', el('span', { class: is('codex') ? 'status-ok' : 'status-no' }, is('codex') ? '● verbunden' : '○ nicht verbunden')),
     el('p', {}, 'Im Terminal (oder in ~/.codex/config.toml eintragen):'), codeBox(`codex mcp add vibeedit -- ${q(s.node)} ${q(s.mcp)}`),
-    codeBox(`[mcp_servers.vibeedit]\ncommand = ${q(s.node)}\nargs = [${q(s.mcp)}]\ntool_timeout_sec = 180`)));
+    codeBox(`[mcp_servers.vibeedit]\ncommand = ${q(s.node)}\nargs = [${q(s.mcp)}]\ntool_timeout_sec = 600`)));
   wrap.append(el('div', { class: 'cbox' }, el('h4', {}, '🎞️ Export-Qualität'), el('p', {}, st.ffmpeg ? '✅ ffmpeg gefunden: Export als H.264-MP4 mit Originalton, schneller als Echtzeit.' : 'ffmpeg fehlt – Export läuft als Browser-Aufnahme (WebM, Echtzeit). Für MP4 mit Originalton:'), st.ffmpeg ? null : codeBox('brew install ffmpeg')));
   box.append(wrap);
 }
-const IDEAS = [
-  ['🏎️ Sport-Analyse', 'Markiere alle Autos in Rot, setz Namen und km/h als Labels an die vorderen drei und füg oben links eine Minimap hinzu.'],
-  ['✍️ Untertitel', 'Schreib TikTok-Untertitel für das, was im Video passiert – gelb hervorgehobenes aktuelles Wort.'],
-  ['🎯 Fokus', 'Leg einen Spotlight auf die Person in der Mitte und zoom bei Sekunde 3 langsam rein.'],
-  ['🔒 Datenschutz', 'Verpixel alle Gesichter und Nummernschilder im ganzen Video.'],
-  ['➡️ Erklären', 'Zeichne einen gelben Pfeil auf das wichtigste Objekt und schreib oben „Schau hier!“.'],
-  ['💨 Speed-Effekt', 'Füg hinter dem schnellsten Objekt einen Schweif hinzu, dessen Farbe die Geschwindigkeit zeigt.'],
-  ['🎬 Look', 'Gib dem Video einen Kino-Look: etwas mehr Kontrast, weniger Sättigung, leichte Vignette.'],
-  ['✂️ Kürzen', 'Schneide auf die spannendsten 10 Sekunden zu und spiel es 1,5× schneller ab.'],
-  ['📈 Hook', 'Mach einen Hook-Titel für die ersten 2 Sekunden und einen Fortschrittsbalken oben.'],
-  ['📤 Export', 'Exportiere das Video als MP4 auf meinen Schreibtisch.'],
-];
-function renderIdeas() {
-  const box = el('div', { class: 'ideas' }, el('div', { class: 'hint' }, 'Klick auf eine Idee, um sie zu kopieren – dann einfach in Claude oder Codex einfügen.'));
-  for (const [t, p] of IDEAS) box.append(el('div', { class: 'idea', onclick: () => navigator.clipboard.writeText(p).then(() => toast('Kopiert – jetzt in Claude oder Codex einfügen')) }, el('b', {}, t), el('span', {}, p)));
-  $('tab-ideas').append(box);
-}
-
 /* ───────── Befehle vom Server (KI) ───────── */
 async function handleCmd({ id, type, args }) {
   const reply = (data, error) => api('/api/ui/reply', { id, data, error });
   try {
     let data;
-    if (type === 'frames') data = await grabFrames(args);
+    if (type === 'frames') data = await grabFrames(args).finally(() => { st.localProg = null; });
     else if (type === 'seek') { video.pause(); video.currentTime = clamp(args.time, 0, dur()); }
     else if (type === 'pause') video.pause();
     else if (type === 'play') { try { await video.play(); } catch { video.muted = true; updateMute(); await video.play(); } }
@@ -579,21 +615,28 @@ async function grabFrames({ times, rendered, width }) {
   const w = Math.round(Math.min(width, cap.videoWidth)), h = Math.round(w * cap.videoHeight / cap.videoWidth);
   const oc = document.createElement('canvas'); oc.width = w; oc.height = h; const o = oc.getContext('2d');
   const frames = [];
-  for (const t of times) {
+  for (const [i, t] of times.entries()) {
+    st.localProg = { msg: `${rendered ? 'Prüft das Ergebnis' : 'Schaut sich das Video an'} · Bild ${i + 1}/${times.length}`, pct: (i / times.length) * 100 };
     await seekEl(cap, t);
     if (rendered) renderFrame(o, cap, t, st.project, w, h, { duration: dur() }); else o.drawImage(cap, 0, 0, w, h);
     frames.push({ t, data: oc.toDataURL('image/jpeg', 0.82).split(',')[1] });
   }
+  st.localProg = null;
   return { frames };
 }
 
 let capAudio = null;
-async function runExport({ id, mode, fps, frames, start, speed }) {
+async function runExport({ id, mode, fps, frames, start, speed, width, height }) {
   const project = JSON.parse(JSON.stringify(st.project)), d = dur();
   const vw = (st.video && st.video.width) || video.videoWidth, vh = (st.video && st.video.height) || video.videoHeight;
-  const W = vw - (vw % 2), Hh = vh - (vh % 2);
-  const oc = document.createElement('canvas'); oc.width = W; oc.height = Hh; const o = oc.getContext('2d');
+  const W = width || vw - (vw % 2), Hh = height || vh - (vh % 2);
   if (mode === 'ffmpeg') {
+    // OffscreenCanvas: JPEG-Kodierung wartet nicht auf freie Zeit im Haupt-Thread
+    const oc = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(W, Hh) : Object.assign(document.createElement('canvas'), { width: W, height: Hh });
+    const o = oc.getContext('2d');
+    const toJpeg = () => (oc.convertToBlob ? oc.convertToBlob({ type: 'image/jpeg', quality: 0.92 }) : new Promise((r) => oc.toBlob(r, 'image/jpeg', 0.92)));
+    st.exporting = true;
+    try {
     // ffmpeg liefert die Originalframes der Reihe nach, wir zeichnen nur die Effekte darauf (Pipeline: Laden ‖ Zeichnen ‖ Senden)
     const tokenH = { 'x-vibeedit-token': TOKEN };
     const getSrc = async () => { const r = await fetch(`/api/ui/export/src?id=${id}`, { headers: tokenH }); if (r.status === 204) return null; if (!r.ok) throw new Error('Export abgebrochen'); return createImageBitmap(await r.blob()); };
@@ -602,14 +645,16 @@ async function runExport({ id, mode, fps, frames, start, speed }) {
       const bmp = await next; if (!bmp) break;
       next = getSrc();
       const t = Math.min(d - 0.001, start + (i / fps) * speed);
-      renderFrame(o, bmp, t, project, W, Hh, { duration: d }); bmp.close();
-      const blob = await new Promise((r) => oc.toBlob(r, 'image/jpeg', 0.92));
+      renderFrame(o, bmp, t, project, W, Hh, { duration: d, noEnhance: true }); bmp.close();
+      const blob = await toJpeg();
       if (sending && !(await sending).ok) throw new Error('Export abgebrochen');
       sending = fetch(`/api/ui/export/frame?id=${id}&i=${i}`, { method: 'POST', headers: tokenH, body: blob });
     }
     if (sending && !(await sending).ok) throw new Error('Export abgebrochen');
     return {};
+    } finally { st.exporting = false; }
   }
+  const oc = document.createElement('canvas'); oc.width = W; oc.height = Hh; const o = oc.getContext('2d');
   await whenReady(cap);
   // Fallback ohne ffmpeg: Aufnahme in Echtzeit im Browser
   const stream = oc.captureStream(fps);
@@ -643,6 +688,328 @@ async function runExport({ id, mode, fps, frames, start, speed }) {
   return {};
 }
 
+/* ───────── Auswahl-Listen ───────── */
+const FONT_OPTS = [['sans', 'Modern (SF)'], ['rounded', 'Rund'], ['serif', 'Serif'], ['impact', 'Impact'], ['mono', 'Mono'], ['hand', 'Handschrift']];
+const ANIM_IN = [['pop', 'Pop'], ['fade', 'Einblenden'], ['slide', 'Von unten'], ['bounce', 'Hüpfen'], ['zoom', 'Reinzoomen'], ['blur', 'Aus Unschärfe'], ['spin', 'Drehen'], ['typewriter', 'Schreibmaschine'], ['glitch', 'Glitch'], ['wave', 'Welle'], ['none', 'Keine']];
+const ANIM_OUT = [['', 'Keine'], ['fade', 'Ausblenden'], ['pop', 'Pop'], ['slide', 'Nach oben'], ['zoom', 'Rauszoomen'], ['blur', 'Unscharf']];
+const CAP_STYLES = [['tiktok', 'TikTok (Wort gelb)'], ['box', 'Box (Wort hinterlegt)'], ['karaoke', 'Karaoke'], ['pop', 'Wort für Wort'], ['minimal', 'Minimal (Netflix)'], ['neon', 'Neon']];
+const LOOPS = [['', 'Keine'], ['float', 'Schweben'], ['bounce', 'Hüpfen'], ['pulse', 'Pulsieren'], ['spin', 'Drehen'], ['wiggle', 'Wackeln'], ['shake', 'Zittern']];
+const LOOK_OPTS = [['bw', 'Schwarz-Weiß'], ['noir', 'Noir'], ['sepia', 'Sepia'], ['warm', 'Warm'], ['cool', 'Kühl'], ['vivid', 'Lebendig'], ['fade', 'Verblasst'], ['teal', 'Teal & Orange']];
+const STICKERS = ['🔥', '😂', '😍', '🤯', '👀', '💯', '❤️', '👍', '⭐', '🚀', '🎉', '⚡', '👉', '✅', '❌', '💸'];
+
+function selectField(obj, key, label, options, commitLabel, def) {
+  const s = el('select', {}, ...options.map(([v, t]) => el('option', { value: v }, t)));
+  s.value = obj[key] ?? def ?? '';
+  s.onchange = () => { obj[key] = s.value === '' ? null : s.value; commit(commitLabel, false); renderInspector(); };
+  return field(label, s);
+}
+function gradientField(L, c) {
+  const on = el('input', { type: 'checkbox', style: 'width:auto' }); on.checked = Array.isArray(L.gradient);
+  const g = Array.isArray(L.gradient) ? L.gradient : ['#7c5cff', '#ff5ca8'];
+  const a = el('input', { type: 'color', value: g[0] }), b = el('input', { type: 'color', value: g[1] });
+  const upd = () => { L.gradient = on.checked ? [a.value, b.value] : null; commit(c, false); };
+  on.onchange = upd; a.onchange = () => on.checked && upd(); b.onchange = () => on.checked && upd();
+  return field('Farbverlauf', on, a, b);
+}
+
+/* ───────── Untertitel: Segmente & Wörter bearbeiten ───────── */
+function segEditor(L) {
+  const box = el('div', { class: 'segs' }), t = video.currentTime;
+  (L.segments || []).forEach((sg, si) => {
+    const s0 = el('input', { type: 'number', step: 0.05, value: (+sg.start).toFixed(2) }), s1 = el('input', { type: 'number', step: 0.05, value: (+sg.end).toFixed(2) });
+    s0.onchange = () => { sg.start = +s0.value; commit('Untertitel-Zeit geändert', false); };
+    s1.onchange = () => { sg.end = +s1.value; commit('Untertitel-Zeit geändert', false); };
+    const words = el('div', { class: 'words' });
+    String(sg.text).split(/\s+/).filter(Boolean).forEach((raw, wi) => {
+      const w = parseWord(raw);
+      const chip = el('span', { class: 'word' + (w.hl ? ' hl' : '') + (w.ul ? ' ul' : '') + (w.st ? ' st' : ''), style: w.color ? `color:${w.color}` : '' }, w.text);
+      chip.onclick = (e) => { e.stopPropagation(); wordMenu(e.clientX, e.clientY, L, si, wi, w); };
+      words.append(chip);
+    });
+    box.append(el('div', { class: 'segrow' + (t >= sg.start && t <= sg.end ? ' cur' : '') },
+      el('div', { class: 'tm' }, s0, '–', s1, 's', el('button', { title: 'Hinspringen', onclick: () => { video.pause(); video.currentTime = sg.start + 0.01; } }, '▶'),
+        el('button', { title: 'Text bearbeiten', onclick: () => { const v = prompt('Untertitel-Text (Markierungen: *hervorheben* _unterstreichen_ ~durchstreichen~):', sg.text); if (v != null) { sg.text = v; delete sg.words; commit('Untertitel geändert'); } } }, '✎'),
+        el('button', { title: 'Löschen', onclick: () => { L.segments.splice(si, 1); commit('Untertitel gelöscht'); } }, '✕')),
+      words));
+  });
+  if (!(L.segments || []).length) box.append(el('div', { class: 'muted' }, 'Noch keine Texte.'));
+  return box;
+}
+let wmenuEl = null;
+function closeWordMenu() { if (wmenuEl) { wmenuEl.remove(); wmenuEl = null; } }
+document.addEventListener('click', closeWordMenu);
+function wordMenu(x, y, L, si, wi, w) {
+  closeWordMenu();
+  const apply = (action, value, label) => {
+    closeWordMenu();
+    const r = editSegmentWords(L.segments[si], wi, action, value);
+    L.segments[si] = r.seg;
+    if (!r.seg.text.trim()) L.segments.splice(si, 1);
+    commit(`„${w.text}“ ${label}`);
+  };
+  const colors = el('div', { class: 'colors' }, ...['#ffd400', '#ff3b5c', '#22d3ee', '#22c55e', '#7c5cff', '#ffffff'].map((col) => el('i', { style: `background:${col}`, onclick: () => apply('color', col, 'gefärbt') })));
+  wmenuEl = el('div', { class: 'wmenu', onclick: (e) => e.stopPropagation() },
+    el('button', { onclick: () => apply('highlight', null, w.hl ? 'normal' : 'hervorgehoben') }, (w.hl ? '✓ ' : '') + '✨ Hervorheben'),
+    el('button', { onclick: () => apply('underline', null, w.ul ? 'normal' : 'unterstrichen') }, (w.ul ? '✓ ' : '') + 'U̲ Unterstreichen'),
+    el('button', { onclick: () => apply('strike', null, w.st ? 'normal' : 'durchgestrichen') }, (w.st ? '✓ ' : '') + 'S̶ Durchstreichen'),
+    colors,
+    el('button', { onclick: () => { const v = prompt('Neues Wort:', w.text); if (v != null && v.trim()) apply('replace', v.trim(), 'ersetzt'); else closeWordMenu(); } }, '✎ Ändern'),
+    el('button', { onclick: () => apply('plain', null, 'zurückgesetzt') }, '↺ Normal'),
+    el('button', { style: 'color:#f87171', onclick: () => apply('remove', null, 'entfernt') }, '🗑 Wort entfernen'));
+  document.body.append(wmenuEl);
+  const r = wmenuEl.getBoundingClientRect();
+  wmenuEl.style.left = Math.min(x, innerWidth - r.width - 8) + 'px'; wmenuEl.style.top = Math.min(y, innerHeight - r.height - 8) + 'px';
+}
+async function runAutoCaptions(style) {
+  if (!st.loadedRev) return toast('Erst ein Video öffnen.', { err: true });
+  toast('🎙️ Untertitel werden aus dem Ton erzeugt…');
+  const r = await api('/api/ui/autocaptions', style ? { style } : {});
+  if (r.isError || r.error) toast(esc((r.content && r.content[0].text) || r.error).replace(/^❌ /, ''), { err: true, timeout: 12000 });
+}
+
+/* ───────── Quality Booster ───────── */
+function boostCard() {
+  const e = st.project.enhance, c = 'Quality Booster angepasst';
+  const sw = el('button', { class: 'switch' + (e.enabled ? ' on' : ''), onclick: () => { e.enabled = !e.enabled; commit(e.enabled ? 'Quality Booster an' : 'Quality Booster aus'); } });
+  const card = el('div', { class: 'boost' }, el('h4', {}, '✨ Quality Booster', el('span', { class: 'sw' }, sw)),
+    el('p', {}, 'Entrauschen, schärfen, bessere Farben – und beim Export auf Wunsch hochskalieren. Im MP4-Export in voller ffmpeg-Qualität.'));
+  if (e.enabled) {
+    card.append(slider(e, 'strength', 0, 1, 0.05, 'Stärke', c, (v) => Math.round(v * 100) + ' %'), toggle(e, 'denoise', 'Entrauschen', c, true),
+      seg(e, 'upscale', 'Hochskalieren', [[null, 'Aus'], ['1080p', 'HD'], ['1440p', '2K'], ['4k', '4K']], c, null),
+      el('button', { class: 'mini', onclick: () => { st.compare = !st.compare; $('bCompare').classList.toggle('on', st.compare); drawNow(); } }, '◐ Vorher / Nachher vergleichen'));
+  }
+  return card;
+}
+
+/* ───────── Effekt-Karten ───────── */
+const G = (a, b) => `background:linear-gradient(135deg,${a},${b})`;
+const at = () => (st.loadedRev ? video.currentTime : 0);
+const span = (len) => { const t = at(); return { start: +t.toFixed(2), end: +Math.min(dur() || t + len, t + len).toFixed(2) }; };
+function addLayer(layer, label) {
+  if (!st.loadedRev) return toast('Erst ein Video öffnen.', { err: true });
+  const L = normalizeLayer(layer, dur());
+  st.project.layers.push(L); st.selected = L.id;
+  commit(`${label} hinzugefügt`);
+  toast(`${esc(label)} hinzugefügt · ab ${tc(L.start).slice(0, 5)}`, { ms: 'sofort' });
+}
+function setLook(f, label) { st.project.filter = { ...DEFAULT_FILTER, ...f }; commit(`Look: ${label}`); toast(`Look „${esc(label)}“ angewendet`); }
+function capLayer() { return st.project.layers.find((l) => l.type === 'captions'); }
+const FX = [
+  ['⚡ Schnell', [
+    ['🎙️', 'Auto-Untertitel', 'aus dem Ton', G('#7c5cff', '#22d3ee'), () => runAutoCaptions()],
+    ['✨', 'Quality Booster', 'schärfer & klarer', G('#ff5ca8', '#7c5cff'), () => { st.project.enhance.enabled = !st.project.enhance.enabled; commit(st.project.enhance.enabled ? 'Quality Booster an' : 'Quality Booster aus'); select(null); }, () => st.project.enhance.enabled],
+    ['🎬', 'Kino-Look', 'Balken + Farben', G('#0f172a', '#f59e0b'), () => { setLook({ contrast: 1.12, saturate: 0.85, vignette: 0.35 }, 'Kino'); addLayer({ type: 'effect', kind: 'letterbox', name: 'Kino-Balken', amount: 0.11, start: 0, end: dur() }, 'Kino-Balken'); }],
+    ['📱', 'TikTok-Paket', 'Hook + Balken + Puls', G('#ff0050', '#00f2ea'), () => {
+      addLayer({ type: 'text', name: 'Hook', text: 'WARTE BIS ZUM ENDE 😳', x: 0.5, y: 0.16, size: 0.065, anim: 'bounce', out: 'pop', glow: true, start: 0, end: Math.min(dur(), 2.5) }, 'Hook-Titel');
+      addLayer({ type: 'progress', name: 'Fortschritt', position: 'top', color: '#ff0050', height: 0.007, start: 0, end: dur() }, 'Fortschrittsbalken');
+      addLayer({ type: 'effect', kind: 'zoompulse', name: 'Zoom-Puls', intensity: 0.5, bpm: 120, start: 0, end: Math.min(dur(), 3) }, 'Zoom-Puls');
+    }],
+    ['💬', 'KI fragen', 'per Chat', G('#22c55e', '#0ea5e9'), () => { openTab('chat'); $('chatIn').focus(); }],
+  ]],
+  ['T Titel & Text', [
+    ['Aa', 'Pop-Titel', 'springt rein', G('#7c5cff', '#a855f7'), () => addLayer({ type: 'text', name: 'Titel', text: 'DEIN TITEL', x: 0.5, y: 0.2, size: 0.07, anim: 'pop', out: 'fade', ...span(3) }, 'Pop-Titel')],
+    ['✦', 'Neon', 'leuchtet', G('#020617', '#ec4899'), () => addLayer({ type: 'text', name: 'Neon', text: 'NEON', x: 0.5, y: 0.5, size: 0.09, color: '#ff4fd8', glow: '#ff4fd8', stroke: '#000000', font: 'rounded', anim: 'blur', out: 'fade', ...span(3) }, 'Neon-Text')],
+    ['🌈', 'Verlauf', 'Farbverlauf', G('#f97316', '#ec4899'), () => addLayer({ type: 'text', name: 'Verlauf', text: 'WOW', x: 0.5, y: 0.45, size: 0.12, gradient: ['#ffd400', '#ff3b5c'], font: 'impact', anim: 'zoom', out: 'zoom', ...span(2.5) }, 'Verlauf-Titel')],
+    ['⌨', 'Schreibmaschine', 'tippt sich', G('#334155', '#0f172a'), () => addLayer({ type: 'text', name: 'Tippen', text: 'Es war einmal…', x: 0.5, y: 0.82, size: 0.045, font: 'mono', anim: 'typewriter', bg: '#000000cc', color: '#ffffff', ...span(4) }, 'Schreibmaschine')],
+    ['▚', 'Glitch-Titel', 'digital', G('#00e5ff', '#ff004c'), () => addLayer({ type: 'text', name: 'Glitch', text: 'GLITCH', x: 0.5, y: 0.5, size: 0.1, font: 'impact', anim: 'glitch', out: 'fade', ...span(2.5) }, 'Glitch-Titel')],
+    ['〰', 'Welle', 'Buchstaben wellen', G('#06b6d4', '#3b82f6'), () => addLayer({ type: 'text', name: 'Welle', text: 'Sommer 2026', x: 0.5, y: 0.3, size: 0.07, font: 'rounded', anim: 'wave', out: 'fade', ...span(3) }, 'Wellen-Text')],
+    ['🎞', 'Kino-Titel', 'elegant', G('#111827', '#4b5563'), () => addLayer({ type: 'text', name: 'Kino-Titel', text: 'Ein Film von Dir', x: 0.5, y: 0.5, size: 0.05, font: 'serif', weight: 500, anim: 'fade', out: 'fade', fade: 0.4, ...span(3.5) }, 'Kino-Titel')],
+    ['💥', 'Hüpfend', 'Bounce', G('#facc15', '#f97316'), () => addLayer({ type: 'text', name: 'Bounce', text: 'BOOM!', x: 0.5, y: 0.35, size: 0.1, color: '#ffd400', font: 'impact', anim: 'bounce', out: 'pop', rotate: -6, ...span(2) }, 'Bounce-Text')],
+    ['▭', 'Bauchbinde', 'Name + Titel', G('#0ea5e9', '#7c5cff'), () => addLayer({ type: 'lowerthird', name: 'Bauchbinde', title: 'Max Mustermann', subtitle: 'Gründer & Creator', color: '#7c5cff', ...span(4) }, 'Bauchbinde')],
+  ]],
+  ['≡ Untertitel-Stil', CAP_STYLES.map(([v, t], i) => [['Aa', '▇', '♪', '•••', '—', '✦'][i], t.split(' (')[0], t.includes('(') ? t.split('(')[1].replace(')', '') : '', [G('#111', '#ffd400'), G('#111', '#ffd400'), G('#7c5cff', '#22d3ee'), G('#22c55e', '#0ea5e9'), G('#111', '#555'), G('#020617', '#ff4fd8')][i], () => {
+    const L = capLayer();
+    if (L) { L.style = v; delete L.box; commit(`Untertitel-Stil: ${t}`); toast(`Untertitel-Stil „${esc(t)}“`); }
+    else addLayer({ type: 'captions', name: 'Untertitel', style: v, start: 0, end: dur(), segments: [{ start: at(), end: Math.min(dur(), at() + 2.5), text: 'So sehen deine *Untertitel* aus' }] }, 'Untertitel');
+  }, () => (capLayer() && (capLayer().style || (capLayer().box ? 'box' : 'tiktok'))) === v])],
+  ['✦ Effekte & Übergänge', [
+    ['⚡', 'Blitz', 'Übergang', G('#fff', '#a5b4fc'), () => addLayer({ type: 'effect', kind: 'flash', name: 'Blitz', intensity: 0.9, ...span(0.35) }, 'Blitz')],
+    ['◼', 'Schwarzblende', 'durch Schwarz', G('#000', '#374151'), () => addLayer({ type: 'effect', kind: 'fadeblack', dir: 'dip', name: 'Schwarzblende', ...span(0.8) }, 'Schwarzblende')],
+    ['〜', 'Wackeln', 'Kamera-Shake', G('#ef4444', '#f97316'), () => addLayer({ type: 'effect', kind: 'shake', name: 'Wackeln', intensity: 0.6, ...span(1) }, 'Wackeln')],
+    ['⊕', 'Zoom-Puls', 'im Takt', G('#ec4899', '#8b5cf6'), () => addLayer({ type: 'effect', kind: 'zoompulse', name: 'Zoom-Puls', bpm: 120, intensity: 0.6, ...span(4) }, 'Zoom-Puls')],
+    ['▚', 'Glitch', 'digital kaputt', G('#00e5ff', '#ff004c'), () => addLayer({ type: 'effect', kind: 'glitch', name: 'Glitch', intensity: 0.7, ...span(1.2) }, 'Glitch')],
+    ['📼', 'VHS', 'Retro-Kassette', G('#1e3a8a', '#be185d'), () => addLayer({ type: 'effect', kind: 'vhs', name: 'VHS', intensity: 0.7, ...span(5) }, 'VHS-Look')],
+    ['░', 'Filmkorn', 'analog', G('#57534e', '#a8a29e'), () => addLayer({ type: 'effect', kind: 'grain', name: 'Filmkorn', intensity: 0.5, start: 0, end: dur() }, 'Filmkorn')],
+    ['▬', 'Kino-Balken', 'Letterbox', G('#000', '#1f2937'), () => addLayer({ type: 'effect', kind: 'letterbox', name: 'Kino-Balken', amount: 0.11, start: 0, end: dur() }, 'Kino-Balken')],
+    ['☀', 'Light Leak', 'warmes Licht', G('#ff7a2f', '#ff2f7a'), () => addLayer({ type: 'effect', kind: 'lightleak', name: 'Light Leak', intensity: 0.6, ...span(3) }, 'Light Leak')],
+    ['✺', 'Speedlines', 'Anime-Tempo', G('#e5e7eb', '#6b7280'), () => addLayer({ type: 'effect', kind: 'speedlines', name: 'Speedlines', intensity: 0.6, ...span(1.5) }, 'Speedlines')],
+    ['🎉', 'Konfetti', 'Party', G('#facc15', '#ec4899'), () => addLayer({ type: 'effect', kind: 'confetti', name: 'Konfetti', intensity: 0.7, ...span(3) }, 'Konfetti')],
+    ['❤️', 'Herzen', 'steigen auf', G('#fb7185', '#e11d48'), () => addLayer({ type: 'effect', kind: 'hearts', name: 'Herzen', intensity: 0.6, ...span(3) }, 'Herzen')],
+    ['❄', 'Schnee', 'Winter', G('#e0f2fe', '#64748b'), () => addLayer({ type: 'effect', kind: 'snow', name: 'Schnee', intensity: 0.6, ...span(5) }, 'Schnee')],
+    ['☂', 'Regen', 'Stimmung', G('#334155', '#0f172a'), () => addLayer({ type: 'effect', kind: 'rain', name: 'Regen', intensity: 0.6, ...span(5) }, 'Regen')],
+    ['◐', 'S/W-Moment', 'nur kurz', G('#000', '#fff'), () => addLayer({ type: 'effect', kind: 'grade', look: 'bw', name: 'Schwarz-Weiß', ...span(2) }, 'Schwarz-Weiß-Moment')],
+  ]],
+  ['★ Sticker', STICKERS.map((e) => [e, '', '', '', () => addLayer({ type: 'sticker', name: 'Sticker ' + e, emoji: e, x: 0.78, y: 0.28, size: 0.13, anim: 'pop', loop: 'float', out: 'pop', ...span(2.5) }, 'Sticker ' + e)])],
+  ['🎨 Looks (ganzes Video)', [
+    ['🎬', 'Kino', '', G('#0f172a', '#f59e0b'), () => setLook({ contrast: 1.12, saturate: 0.85, vignette: 0.35 }, 'Kino')],
+    ['📷', 'Vintage', '', G('#78350f', '#fbbf24'), () => setLook({ sepia: 0.35, contrast: 0.95, saturate: 0.85, vignette: 0.45, brightness: 1.04 }, 'Vintage')],
+    ['◐', 'Schwarz-Weiß', '', G('#000', '#d4d4d4'), () => setLook({ grayscale: 1, contrast: 1.15 }, 'Schwarz-Weiß')],
+    ['🌈', 'Lebendig', '', G('#22c55e', '#ec4899'), () => setLook({ saturate: 1.45, contrast: 1.08 }, 'Lebendig')],
+    ['🌊', 'Teal & Orange', '', G('#0d9488', '#f97316'), () => setLook({ hue: -10, saturate: 1.25, contrast: 1.12, vignette: 0.2 }, 'Teal & Orange')],
+    ['🌅', 'Warm', '', G('#f97316', '#facc15'), () => setLook({ sepia: 0.2, saturate: 1.2, brightness: 1.03 }, 'Warm')],
+    ['❄', 'Kühl', '', G('#0ea5e9', '#6366f1'), () => setLook({ hue: 12, saturate: 0.92, brightness: 1.03 }, 'Kühl')],
+    ['🌙', 'Dramatisch', '', G('#111827', '#7c3aed'), () => setLook({ contrast: 1.35, saturate: 0.75, brightness: 0.92, vignette: 0.55 }, 'Dramatisch')],
+    ['↺', 'Zurücksetzen', '', G('#27272a', '#3f3f46'), () => setLook({}, 'Original')],
+  ]],
+];
+function renderFx() {
+  const box = el('div', { class: 'fx' }, el('div', { class: 'hint' }, 'Klick auf eine Karte – sie wird an der aktuellen Stelle eingefügt. Danach links feinjustieren oder im Chat sagen, was anders sein soll.'));
+  for (const [title, cards] of FX) {
+    box.append(el('h5', {}, title));
+    const grid = el('div', { class: 'fxgrid' + (title.includes('Sticker') ? ' stickers' : '') });
+    for (const [icon, name, sub, bg, fn, isOn] of cards) {
+      const b = el('button', { class: 'fxc', title: name || icon, onclick: fn }, el('div', { class: 'art', style: bg || '' }, icon), name ? el('div', { class: 'lb' }, name, sub ? el('small', {}, sub) : null) : null);
+      if (isOn) b._isOn = isOn;
+      grid.append(b);
+    }
+    box.append(grid);
+  }
+  $('tab-fx').append(box);
+}
+function renderFxState() { document.querySelectorAll('.fxc').forEach((b) => { if (b._isOn) b.classList.toggle('on', !!b._isOn()); }); }
+
+/* ───────── Chat (tippen oder sprechen) ───────── */
+const SUGG = ['Mach Untertitel', 'Unterstreiche das Wort …', 'Quality Booster an', 'Gib dem Video einen Kino-Look', 'Markiere alle Autos rot', 'Mach einen Hook-Titel', 'Exportiere als MP4'];
+function renderLive() {
+  const b = $('livebar'); if (!b) return;
+  const lv = st.live || {}, who = (lv.listening && lv.listening[0]) || (lv.live && lv.live[0]);
+  b.className = 'livebar' + (who ? ' on' : '');
+  b.innerHTML = '';
+  if (who) {
+    const busy = st.job && st.job.status === 'running' && st.job.fromChat;
+    b.append(el('div', { class: 'st' }, el('span', { class: 'dot' }), el('span', {}, el('b', {}, who), busy ? ' arbeitet an deiner Anfrage…' : lv.listening.length ? ' hört zu – schreib oder sprich einfach.' : ' ist im Live-Modus.')));
+  } else {
+    const connected = st.agents.length > 0;
+    const how = el('div', { class: 'how', hidden: true },
+      'Der Chat hier wird von deiner KI-App bearbeitet. Starte dafür einmal den Live-Modus:',
+      el('ol', {},
+        el('li', {}, el('b', {}, 'Claude Code:'), ' tippe ', el('code', {}, '/mcp__vibeedit__live')),
+        el('li', {}, el('b', {}, 'Claude-App:'), ' ＋ → Vibeedit → „Live-Modus“, oder schreib: ', el('code', {}, 'Starte den Vibeedit Live-Modus')),
+        el('li', {}, el('b', {}, 'Codex:'), ' schreib: ', el('code', {}, 'Starte den Vibeedit Live-Modus'))),
+      el('div', { style: 'margin-top:6px' }, 'Ohne Live-Modus verstehe ich hier schon: Untertitel, Quality Booster, Looks (Kino, Vintage, S/W …), Rückgängig, Export.'),
+      el('div', { style: 'margin-top:6px' }, el('a', { onclick: () => navigator.clipboard.writeText('Starte den Vibeedit Live-Modus').then(() => toast('Kopiert – jetzt in Claude oder Codex einfügen')) }, 'Satz kopieren')));
+    b.append(el('div', { class: 'st' }, el('span', { class: 'dot' }), el('span', {}, connected ? `${st.agents[0].name} ist verbunden, hört aber gerade nicht zu. ` : 'Keine KI verbunden. '), el('a', { onclick: () => { how.hidden = !how.hidden; } }, 'So geht’s')), how);
+    if (lv.queued) b.append(el('div', { class: 'how' }, `📨 ${lv.queued} Anfrage(n) warten – sobald der Live-Modus läuft, werden sie bearbeitet.`));
+  }
+  renderAgents();
+}
+function msgEl(m) {
+  const meta = el('div', { class: 'meta' });
+  if (m.role === 'user') {
+    if (m.status === 'queued') meta.append(el('span', {}, '⏳ wartet auf KI'));
+    if (m.status === 'working') meta.append(el('span', { class: 'spin' }), el('span', {}, `${m.agent || 'KI'} arbeitet`));
+    if (m.status === 'done') meta.append(el('span', {}, '✓ erledigt'));
+    if (m.status === 'local') meta.append(el('span', {}, '✓'));
+  } else if (m.ms != null) meta.append(el('span', { class: 'chip' }, `⚡ ${fmtMs(m.ms)}`));
+  return el('div', { class: 'msg ' + m.role, 'data-id': m.id }, m.role === 'ai' ? el('div', { class: 'who' }, m.agent || 'KI') : null, m.text, meta.childNodes.length ? meta : null);
+}
+function renderChat() {
+  const box = $('chat'); box.innerHTML = '';
+  if (!st.chat.length) {
+    box.append(el('div', { class: 'welcome' }, el('b', {}, 'Sag mir, was ich ändern soll.'), el('br'), 'Tippen oder auf 🎙️ drücken und sprechen.'),
+      el('div', { class: 'sugg' }, ...SUGG.map((t) => el('button', { onclick: () => { $('chatIn').value = t.replace(' …', ' '); $('chatIn').focus(); autoGrow(); } }, t))));
+    return;
+  }
+  st.chat.slice(-80).forEach((m) => box.append(msgEl(m)));
+  box.scrollTop = box.scrollHeight;
+}
+function upsertChat(m) {
+  const i = st.chat.findIndex((x) => x.id === m.id);
+  if (i >= 0) st.chat[i] = m; else st.chat.push(m);
+  const old = document.querySelector(`.msg[data-id="${m.id}"]`);
+  if (old) old.replaceWith(msgEl(m)); else renderChat();
+  if (m.role === 'ai' && i < 0 && !document.querySelector('.tab[data-tab="chat"]').classList.contains('on')) toast(`<b>${esc(m.agent || 'KI')}</b>: ${esc(m.text.slice(0, 140))}`, { timeout: 6000 });
+  renderLive();
+}
+const autoGrow = () => { const t = $('chatIn'); t.style.height = 'auto'; t.style.height = Math.min(120, t.scrollHeight) + 'px'; };
+
+// Schnellbefehle, die ohne KI sofort funktionieren (nur wenn gerade keine KI im Live-Modus ist)
+const QUICK = [
+  [/untertitel|captions|subtitles/i, /(unterstreich|hervorheb|entfern|lösch|rot|farb|wort)/i, async () => { await runAutoCaptions(); return 'Ich erzeuge die Untertitel aus dem Ton – der Fortschritt steht auf dem Video.'; }],
+  [/quality|qualität|booster|schärfer|besser aussehen|hd|4k/i, null, () => { st.project.enhance.enabled = true; if (/4k/i.test(lastQ)) st.project.enhance.upscale = '4k'; commit('Quality Booster an'); return `✨ Quality Booster ist an${st.project.enhance.upscale ? ' (Export in ' + st.project.enhance.upscale + ')' : ''}. Mit „◐ Vorher / Nachher“ unten links kannst du vergleichen.`; }],
+  [/rückgängig|undo|zurück/i, null, () => { api('/api/ui/undo'); return '↩︎ Rückgängig gemacht.'; }],
+  [/export|speicher|mp4/i, null, () => { $('bExport').click(); return '📤 Export gestartet – der Fortschritt steht auf dem Video.'; }],
+  [/kino|cinematic|film-?look/i, null, () => { FX[0][1][2][4](); return '🎬 Kino-Look angewendet.'; }],
+  [/schwarz.?wei|s\/w|black.?white/i, null, () => { setLook({ grayscale: 1, contrast: 1.15 }, 'Schwarz-Weiß'); return '◐ Schwarz-Weiß angewendet.'; }],
+  [/vintage|retro/i, null, () => { setLook({ sepia: 0.35, contrast: 0.95, saturate: 0.85, vignette: 0.45, brightness: 1.04 }, 'Vintage'); return '📷 Vintage-Look angewendet.'; }],
+  [/konfetti/i, null, () => { addLayer({ type: 'effect', kind: 'confetti', name: 'Konfetti', intensity: 0.7, ...span(3) }, 'Konfetti'); return '🎉 Konfetti ab der aktuellen Stelle.'; }],
+];
+let lastQ = '';
+async function sendChat(text) {
+  text = String(text || '').trim(); if (!text) return;
+  $('chatIn').value = ''; autoGrow();
+  const lv = st.live || {};
+  if (!(lv.listening && lv.listening.length) && !(lv.live && lv.live.length)) {
+    lastQ = text;
+    const q = QUICK.find(([re, not]) => re.test(text) && !(not && not.test(text)));
+    if (q) {
+      const t0 = performance.now();
+      st.chat.push({ id: uid('m'), role: 'user', text, status: 'local' });
+      const answer = await q[2]();
+      st.chat.push({ id: uid('m'), role: 'ai', agent: 'Vibeedit', text: answer, ms: performance.now() - t0 });
+      renderChat(); return;
+    }
+  }
+  await api('/api/ui/chat', { text, playhead: video.currentTime }); // Status kommt per Live-Event
+}
+let rec = null;
+function initChat() {
+  const inp = $('chatIn');
+  inp.addEventListener('input', autoGrow);
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendChat(inp.value); } });
+  $('bSend').onclick = () => sendChat(inp.value);
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { $('bMic').title = 'Spracheingabe gibt es in Chrome und Safari'; $('bMic').onclick = () => toast('Spracheingabe klappt in Chrome oder Safari. Tipp: Auf dem Mac geht auch Diktieren (2× Fn).', { timeout: 6000 }); return; }
+  $('bMic').onclick = () => {
+    if (rec) { rec.stop(); return; }
+    rec = new SR(); rec.lang = 'de-DE'; rec.interimResults = true; rec.continuous = false;
+    let finalText = '';
+    rec.onresult = (e) => {
+      let interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) { if (e.results[i].isFinal) finalText += e.results[i][0].transcript; else interim += e.results[i][0].transcript; }
+      $('interim').textContent = '🎙️ ' + (finalText + interim); $('interim').classList.add('on');
+      inp.value = (finalText + interim).trim(); autoGrow();
+    };
+    rec.onerror = (e) => { if (e.error === 'not-allowed') toast('Mikrofon blockiert – erlaube es in der Adressleiste (🔒) bzw. in den Systemeinstellungen.', { err: true, timeout: 8000 }); else if (e.error !== 'no-speech' && e.error !== 'aborted') toast('Spracheingabe: ' + esc(e.error), { err: true }); };
+    rec.onend = () => { $('bMic').classList.remove('rec'); $('interim').classList.remove('on'); rec = null; if (finalText.trim()) sendChat(finalText); };
+    rec.start(); $('bMic').classList.add('rec'); $('interim').textContent = '🎙️ Ich höre zu…'; $('interim').classList.add('on');
+  };
+  renderChat(); renderLive();
+}
+
+/* ───────── Fortschrittskreis auf dem Video ───────── */
+const ring = { shown: 0, target: 0, doneUntil: 0, last: null };
+function jobChanged() {
+  const j = st.job;
+  if (j && j.status === 'done') { ring.doneUntil = performance.now() + 1800; ring.last = j; }
+  renderLive();
+}
+function tickRing() {
+  const now = performance.now(), j = st.job && st.job.status === 'running' ? st.job : null;
+  let who = '', msg = '', pct = null, time = '';
+  if (st.exportProg) { who = 'Export'; msg = st.exportProg.msg; pct = st.exportProg.pct; }
+  else if (j) {
+    who = j.agent === 'Du' ? 'Vibeedit' : j.agent; msg = st.localProg ? st.localProg.msg : j.message || 'arbeitet…';
+    const el_ = (Date.now() - j.started) / 1000;
+    // Ohne gemeldeten Fortschritt langsam weiterlaufen lassen (max. 92 %)
+    pct = Math.max(j.percent, Math.min(92, j.percent + el_ * 0.6));
+    time = `${el_.toFixed(1).replace('.', ',')} s`;
+  } else if (st.localProg) { who = 'KI'; msg = st.localProg.msg; pct = st.localProg.pct; }
+  const r = $('ring');
+  if (pct != null) {
+    ring.target = pct; ring.shown += (ring.target - ring.shown) * 0.12;
+    r.classList.add('on'); r.classList.remove('done');
+    $('ringWho').textContent = who; $('ringMsg').textContent = msg; $('ringTime').textContent = time;
+  } else if (now < ring.doneUntil && ring.last) {
+    ring.shown += (100 - ring.shown) * 0.25;
+    r.classList.add('on', 'done');
+    $('ringWho').textContent = '✓ Fertig'; $('ringMsg').textContent = ring.last.message && ring.last.message !== 'Fertig' ? ring.last.message : (ring.last.text || '');
+    $('ringTime').textContent = ring.last.ms != null ? `in ${fmtMs(ring.last.ms)}` : '';
+  } else { r.classList.remove('on'); if (!r.classList.contains('on')) ring.shown = 0; return; }
+  $('ringArc').style.strokeDashoffset = (213.6 * (1 - clamp(ring.shown, 0, 100) / 100)).toFixed(1);
+  $('ringPct').textContent = Math.round(ring.shown) + ' %';
+}
+
 /* ───────── Upload ───────── */
 function upload(file) {
   if (!file || !/^video\//.test(file.type) && !/\.(mp4|mov|m4v|webm|mkv)$/i.test(file.name)) return toast('Bitte eine Videodatei wählen.', { err: true });
@@ -670,6 +1037,7 @@ $('bFwd').onclick = () => step(1 / 30);
 $('bLoop').onclick = () => { st.loop = !st.loop; $('bLoop').classList.toggle('on', st.loop); };
 $('bMute').onclick = () => { video.muted = !video.muted; updateMute(); };
 $('bFull').onclick = () => $('stage').requestFullscreen && $('stage').requestFullscreen();
+$('bCompare').onclick = () => { st.compare = !st.compare; $('bCompare').classList.toggle('on', st.compare); drawNow(); };
 $('bExport').onclick = async () => {
   const r = await api('/api/ui/export', {});
   if (r.error) toast(esc(r.error), { err: true }); else toast(`Export gestartet → <b>${esc(r.out.split('/').pop())}</b>`);
@@ -696,5 +1064,5 @@ let rz; window.addEventListener('resize', () => { renderTimeline(); clearTimeout
 scrubber($('ruler')); scrubber($('film')); scrubber($('tracks'));
 trimDrag($('trimL'), 'l'); trimDrag($('trimR'), 'r');
 
-buildAddMenu(); canvasDrag(); renderIdeas(); updateMute(); connect(); requestAnimationFrame(loop);
+buildAddMenu(); canvasDrag(); renderFx(); initChat(); updateMute(); connect(); requestAnimationFrame(loop);
 window.__ve = { st, video, drawNow };

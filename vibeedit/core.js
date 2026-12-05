@@ -34,8 +34,10 @@ Jede Ebene: {id?, name, type, start, end, visible?, fade? (weiches Ein-/Ausblend
 Tracks sind Keyframe-Listen [{t, ...}], linear interpoliert. Ein Objekt ist nur zwischen seinem ersten und letzten Keyframe (±0,25 s) sichtbar. Verschwindet ein Objekt zwischendurch, nimm zwei Objekte.
 
 TYPEN:
-- text: {text ("\\n" = Zeilenumbruch), x, y, size (Anteil Bildhöhe, z.B. 0.045), color, bg (Pillen-Hintergrund|null), stroke, weight, anim: "pop"|"fade"|"slide"|"typewriter"|"none", track?:[{t,x,y}]}
-- captions: TikTok-Untertitel, aktuelles Wort hervorgehoben. {segments:[{start,end,text}], y:0.74, size:0.052, color, highlightColor:"#ffd400", box:false, uppercase:true}
+- text: {text ("\\n" = Zeilenumbruch), x, y, size (Anteil Bildhöhe, z.B. 0.045), color, bg (Pillen-Hintergrund|null), stroke, weight, font:"sans"|"serif"|"mono"|"rounded"|"impact"|"hand", glow:true|"#farbe", gradient:["#ff5ca8","#7c5cff"], rotate (Grad),
+    anim (rein): "pop"|"fade"|"slide"|"bounce"|"zoom"|"blur"|"spin"|"typewriter"|"glitch"|"wave"|"none", out (raus): "fade"|"pop"|"slide"|"zoom"|"blur"|null, track?:[{t,x,y}]}
+- captions: Untertitel, aktuelles Wort hervorgehoben. {segments:[{start,end,text, words?:[{start,end}] (Zeit je Wort, optional)}], style:"tiktok"|"box"|"karaoke"|"pop"|"minimal"|"neon", y:0.74, size:0.052, color, highlightColor:"#ffd400", uppercase:true, font}
+    Wort-Markierungen im text: *wort* = hervorheben, _wort_ = unterstreichen, ~wort~ = durchstreichen, [#ff0000]wort = eigene Farbe. Für einzelne Wörter am besten das Tool caption_words nutzen.
 - highlight: Objekte farbig markieren. {color:"#ff2d2d", alpha:0.45, shape:"box"|"ellipse"|"outline"|"brackets", objects:[{label?, track:[{t,x,y,w,h}]}]}
 - spotlight: alles abdunkeln außer Objekten. {dim:0.6, shape:"ellipse"|"box", objects:[{track:[{t,x,y,w,h}]}]}
 - blur: Bereiche verpixeln/weichzeichnen (Gesichter, Kennzeichen). {mode:"pixelate"|"blur", amount:0.03, objects:[{track:[{t,x,y,w,h}]}]}
@@ -45,7 +47,14 @@ TYPEN:
 - minimap: Streckenkarte. {x,y,w,h (oben links, Anteil), title, subtitle, path:[{x,y}] (0..1 innerhalb der Karte, 20–40 Punkte), closed:true, dots:[{label,color,track:[{t,p}]}]}  (p = Position 0..1 entlang der Strecke)
 - progress: Fortschrittsbalken. {position:"top"|"bottom", color, height:0.006}
 - zoom: Kamerafahrt/Zoom. {track:[{t,x,y,scale}] ODER x,y,scale; fade:0.5 = weiche Ein-/Ausfahrt}
-GLOBAL (set_globals): filter {brightness,contrast,saturate (1=normal), blur(px), grayscale, sepia (0..1), hue (Grad), vignette (0..1)}, speed 0.25..4, trim {start,end}.`;
+- sticker: Emoji/Sticker. {emoji:"🔥", x, y, size:0.12, anim:"pop"|"bounce"|"zoom"|"spin"|"fade", loop:"float"|"spin"|"bounce"|"pulse"|"shake"|"wiggle"|null, rotate, out?, track?:[{t,x,y}]}
+- lowerthird: animierte Bauchbinde (Name/Titel). {title, subtitle, color:"#7c5cff" (Akzent), x:0.06, y:0.8, size:0.034, font}
+- effect: Effekt für einen Zeitraum. {kind, intensity:0..1 (Standard 0.6)}. kind:
+    "shake" Kamerawackeln · "zoompulse" Zoom im Takt {bpm:120} · "flash" weißer Blitz (kurz, 0.2–0.5 s; color) · "fadeblack" Blende {dir:"dip"|"in"|"out", color}
+    "glitch" · "vhs" · "grain" Filmkorn · "letterbox" Kino-Balken {amount:0.12} · "lightleak" · "speedlines" Anime-Linien {x,y}
+    "confetti" · "snow" · "rain" · "hearts" {emoji} · "grade" Farblook nur in diesem Zeitraum {look:"bw"|"noir"|"sepia"|"warm"|"cool"|"vivid"|"fade"|"teal"} · "blurfx" Unschärfe
+GLOBAL (set_globals): filter {brightness,contrast,saturate (1=normal), blur(px), grayscale, sepia (0..1), hue (Grad), vignette (0..1)}, speed 0.25..4, trim {start,end},
+  enhance (Quality Booster): {enabled:true, strength:0..1 (0.6), denoise:true, upscale:null|"1080p"|"1440p"|"4k"} – entrauscht, schärft, verbessert Farben und skaliert beim Export hoch.`;
 
 const INSTRUCTIONS = `Vibeedit ist ein lokaler Video-Editor mit Live-Vorschau im Browser. Du bearbeitest das Video des Nutzers über diese Tools; jede Änderung erscheint sofort in der Vorschau.
 
@@ -56,11 +65,20 @@ ABLAUF:
 4. Mit get_frames(rendered:true) prüfen, ob es gut aussieht, und nachbessern.
 5. Auf Wunsch export_video.
 
+UNTERTITEL: „Mach Untertitel“ → auto_captions (erkennt die Sprache aus dem Ton, mit Zeit je Wort). Einzelne Wörter unterstreichen/hervorheben/entfernen/ersetzen → caption_words.
+QUALITÄT: „Mach die Qualität besser“ → set_globals({enhance:{enabled:true}}), bei Bedarf upscale.
+EFFEKTE & ANIMATIONEN: Ebenen vom Typ effect, sticker, lowerthird und text mit anim/out. Setze Effekte gezielt und professionell ein (z. B. flash 0,3 s auf einen Schnitt, zoompulse im Takt, letterbox + grade für Kino-Look).
+
+LIVE-MODUS (Chat im Editor): Der Nutzer kann im Vibeedit-Fenster tippen oder sprechen. Wenn du den Live-Modus startest (oder der Nutzer darum bittet):
+  wait_for_user_request aufrufen → Anfrage bearbeiten → zwischendurch report_progress (Prozent + kurzer Satz) → reply_to_user (kurze Antwort mit Zeitangabe) → SOFORT wieder wait_for_user_request. Beende die Schleife nur, wenn der Nutzer es verlangt.
+
 WICHTIG – GESCHWINDIGKEIT: Jede Tool-Antwort enthält Zeitangaben (⚡ verarbeitet, Vorschau aktualisiert, Gesamtzeit des Auftrags). Sag dem Nutzer nach jeder Bearbeitung kurz, wie schnell es ging, z. B. „Fertig – Vorschau in 0,04 s aktualisiert, Auftrag gesamt 12,3 s“.
 
 Antworte dem Nutzer auf Deutsch, kurz.
 
 ${SCHEMA}`;
+
+const LIVE_PROMPT = `Starte den Vibeedit-Live-Modus: Rufe vibeedit_status auf und dann wait_for_user_request. Jede Anfrage, die ich im Vibeedit-Fenster tippe oder spreche, bearbeitest du direkt mit den Vibeedit-Tools (report_progress für den Fortschritt, reply_to_user für die Antwort mit Zeitangabe). Danach sofort wieder wait_for_user_request – so lange, bis ich „Stopp“ sage.`;
 
 /* ───────────────────────── Zustand ───────────────────────── */
 const S = {
@@ -77,6 +95,11 @@ const S = {
   jobs: new Map(),
   ffmpeg: null,
   stats: { edits: 0, previewMsSum: 0, previewMsN: 0 },
+  chat: [], // {id, role:'user'|'ai', text, at, agent?, status?}
+  inbox: [], // noch nicht abgeholte Nutzer-Nachrichten
+  listeners: [], // wartende KI-Aufrufe (wait_for_user_request)
+  job: null, // laufender Auftrag für den Fortschrittskreis
+  whisper: null,
 };
 let videoRev = 0;
 
@@ -99,9 +122,11 @@ function broadcast(event, data) {
   for (const c of S.clients.values()) c.res.write(msg);
 }
 const publicVideo = () => S.video && { name: S.video.name, rev: S.video.rev, duration: S.video.duration, width: S.video.width, height: S.video.height, path: S.video.path };
-const agentList = () => [...S.agents.values()].filter((a) => a.name !== 'Du' && Date.now() - a.lastSeen < 45000).map((a) => ({ name: a.name, kind: a.kind, busy: !!a.busy }));
+const agentList = () => [...S.agents.values()].filter((a) => a.name !== 'Du' && Date.now() - a.lastSeen < 45000).map((a) => ({ name: a.name, kind: a.kind, busy: !!a.busy, live: isLive(a) }));
+const isLive = (a) => S.listeners.some((l) => l.agent === a.name) || Date.now() - (a.liveAt || 0) < 15 * 60 * 1000 && !a.liveEnded;
+const liveInfo = () => ({ listening: [...new Set(S.listeners.map((l) => l.agent))], live: [...S.agents.values()].filter((a) => a.name !== 'Du' && Date.now() - a.lastSeen < 45000 && isLive(a)).map((a) => a.name), queued: S.inbox.length });
 function fullState() {
-  return { project: S.project, rev: S.rev, video: publicVideo(), canUndo: S.undo.length > 0, canRedo: S.redo.length > 0, agents: agentList(), activity: S.activity.slice(-60), ffmpeg: !!S.ffmpeg, stats: statsOut(), exportDir: EXPORT_DIR, version: VERSION, setup: { node: process.execPath, mcp: path.join(__dirname, 'mcp.js'), dir: __dirname, platform: process.platform } };
+  return { project: S.project, rev: S.rev, video: publicVideo(), canUndo: S.undo.length > 0, canRedo: S.redo.length > 0, agents: agentList(), activity: S.activity.slice(-60), chat: S.chat.slice(-80), live: liveInfo(), job: S.job && jobOut(), whisper: !!S.whisper, ffmpeg: !!S.ffmpeg, stats: statsOut(), exportDir: EXPORT_DIR, version: VERSION, setup: { node: process.execPath, mcp: path.join(__dirname, 'mcp.js'), dir: __dirname, platform: process.platform } };
 }
 const statsOut = () => ({ edits: S.stats.edits, avgPreviewMs: S.stats.previewMsN ? Math.round(S.stats.previewMsSum / S.stats.previewMsN) : null });
 
@@ -129,6 +154,139 @@ function waitAck(rev, timeout = 2500) {
     S.ackWaiters.push(w);
     setTimeout(() => { S.ackWaiters = S.ackWaiters.filter((x) => x !== w); resolve(null); }, timeout);
   });
+}
+
+
+/* ───────────────────────── Chat & Fortschritt ───────────────────────── */
+const jobOut = () => S.job && { id: S.job.id, agent: S.job.agent, text: S.job.text, percent: Math.round(S.job.percent), message: S.job.message, started: S.job.startedAt, status: S.job.status, ms: S.job.ms, fromChat: !!S.job.fromChat };
+function pushChat(m) {
+  m.id = m.id || M.uid('m'); m.at = m.at || Date.now();
+  S.chat.push(m); if (S.chat.length > 300) S.chat.shift();
+  broadcast('chat', m);
+  return m;
+}
+function updateChat(id, patch) { const m = S.chat.find((x) => x.id === id); if (m) { Object.assign(m, patch); broadcast('chat', m); } }
+let jobIdle;
+function startJob(agent, text, fromChat, msgIds) {
+  if (S.job && S.job.status === 'running' && S.job.agent === agent && !fromChat) return S.job;
+  S.job = { id: M.uid('j'), agent, text, fromChat, msgIds: msgIds || [], startedAt: Date.now(), t0: performance.now(), percent: fromChat ? 3 : 5, message: fromChat ? 'Anfrage erhalten…' : 'Arbeitet…', status: 'running', reported: false };
+  broadcast('job', jobOut());
+  return S.job;
+}
+function bumpJob(agent, message, percent) {
+  const j = S.job; if (!j || j.status !== 'running' || j.agent !== agent) return;
+  if (percent != null) { j.percent = M.clamp(percent, j.percent, 99); j.reported = true; }
+  else if (!j.reported) j.percent = Math.min(90, j.percent + (90 - j.percent) * 0.22);
+  if (message) j.message = message;
+  broadcast('job', jobOut());
+  clearTimeout(jobIdle);
+  // Ohne Chat-Auftrag endet der Kreis automatisch, wenn die KI kurz nichts mehr tut
+  jobIdle = setTimeout(() => { if (S.job === j && j.status === 'running') endJob(j.fromChat ? null : 'Fertig'); }, j.fromChat ? 180000 : 7000);
+}
+function endJob(message) {
+  const j = S.job; if (!j || j.status !== 'running') return null;
+  clearTimeout(jobIdle);
+  j.status = 'done'; j.percent = 100; j.ms = performance.now() - j.t0; if (message) j.message = message;
+  for (const id of j.msgIds) updateChat(id, { status: 'done' });
+  broadcast('job', jobOut());
+  return j;
+}
+function deliverInbox() {
+  while (S.inbox.length && S.listeners.length) {
+    const l = S.listeners.shift(), msgs = S.inbox.splice(0);
+    l.resolve(msgs);
+  }
+  broadcast('live', liveInfo());
+}
+function userMessage(text) {
+  const m = pushChat({ role: 'user', text: String(text).slice(0, 4000), status: 'queued' });
+  S.inbox.push(m);
+  deliverInbox();
+  return m;
+}
+
+/* ───────────────────────── Auto-Untertitel (whisper.cpp, lokal) ───────────────────────── */
+const MODELS = path.join(HOME, 'models');
+function detectWhisper() {
+  const cands = [process.env.WHISPER_PATH, 'whisper-cli', '/opt/homebrew/bin/whisper-cli', '/usr/local/bin/whisper-cli', 'whisper-cpp', '/opt/homebrew/bin/whisper-cpp', '/usr/local/bin/whisper-cpp'].filter(Boolean);
+  (function next(i) {
+    if (i >= cands.length) return;
+    execFile(cands[i], ['--help'], { timeout: 5000 }, (err, so, se) => { if (/usage|whisper/i.test(String(so) + String(se))) { S.whisper = cands[i]; broadcast('whisper', true); } else next(i + 1); });
+  })(0);
+}
+function download(url, file, onProgress, redirects = 0) {
+  return new Promise((resolve, reject) => {
+    const https = require('https');
+    https.get(url, { headers: { 'user-agent': 'vibeedit' } }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirects < 6) { res.resume(); return resolve(download(new URL(res.headers.location, url).href, file, onProgress, redirects + 1)); }
+      if (res.statusCode !== 200) { res.resume(); return reject(new Error('Download fehlgeschlagen (HTTP ' + res.statusCode + ')')); }
+      const total = +res.headers['content-length'] || 0; let got = 0;
+      const tmp = file + '.part', w = fs.createWriteStream(tmp);
+      res.on('data', (d) => { got += d.length; if (total) onProgress(got / total); });
+      res.pipe(w);
+      w.on('finish', () => { fs.renameSync(tmp, file); resolve(file); });
+      w.on('error', reject); res.on('error', reject);
+    }).on('error', reject);
+  });
+}
+async function whisperModel(name, onProgress) {
+  fs.mkdirSync(MODELS, { recursive: true });
+  const file = path.join(MODELS, `ggml-${name}.bin`);
+  if (fs.existsSync(file) && fs.statSync(file).size > 1e6) return file;
+  await download(`https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-${name}.bin`, file, onProgress);
+  return file;
+}
+const run = (cmd, args, opts = {}) => new Promise((resolve, reject) => {
+  const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], ...opts }); let out = '', err = '';
+  p.stdout.on('data', (d) => { out += d; if (opts.onOut) opts.onOut(String(d)); }); p.stderr.on('data', (d) => { err += d; if (opts.onOut) opts.onOut(String(d)); });
+  p.on('error', reject); p.on('close', (code) => (code === 0 ? resolve(out) : reject(new Error(err.slice(-400) || 'Exit ' + code))));
+});
+// Wörter → Untertitel-Segmente (max. n Wörter, Umbruch an Pausen und Satzende)
+function groupWords(words, maxWords = 4) {
+  const segs = []; let cur = [];
+  const flush = () => { if (cur.length) segs.push({ start: cur[0].start, end: cur[cur.length - 1].end, text: cur.map((w) => w.text).join(' '), words: cur.map((w) => ({ start: +w.start.toFixed(3), end: +w.end.toFixed(3) })) }); cur = []; };
+  words.forEach((w, i) => {
+    const prev = cur[cur.length - 1];
+    if (prev && (w.start - prev.end > 0.55 || cur.length >= maxWords || /[.!?…]$/.test(prev.text))) flush();
+    cur.push(w);
+    if (i === words.length - 1) flush();
+  });
+  segs.forEach((sg, i) => { const next = segs[i + 1]; sg.end = +Math.min(sg.end + 0.25, next ? next.start : sg.end + 0.25).toFixed(3); sg.start = +sg.start.toFixed(3); });
+  return segs;
+}
+function parseWhisperJson(j) {
+  const words = [];
+  for (const sgm of j.transcription || []) {
+    const raw = String(sgm.text || ''), txt = raw.trim();
+    if (!txt || /^\[.*\]$|^\(.*\)$/.test(txt)) continue;
+    const st = (sgm.offsets ? sgm.offsets.from : 0) / 1000, en = (sgm.offsets ? sgm.offsets.to : 0) / 1000;
+    if (words.length && !/^\s/.test(raw) && !/^[A-ZÄÖÜ0-9]/.test(txt.slice(0, 1)) && st - words[words.length - 1].end < 0.05) { const w = words[words.length - 1]; w.text += txt; w.end = en; continue; }
+    for (const part of txt.split(/\s+/)) words.push({ text: part, start: st, end: Math.max(en, st + 0.05) });
+  }
+  return words;
+}
+async function autoCaptions(opts, progress) {
+  if (!S.video) throw new Error('Es ist noch kein Video geladen.');
+  if (!S.ffmpeg) throw new Error('Für Auto-Untertitel wird ffmpeg gebraucht: brew install ffmpeg');
+  if (!S.whisper) throw new Error('Für Auto-Untertitel wird whisper.cpp gebraucht (läuft komplett lokal). Einmal im Terminal: brew install whisper-cpp – danach Vibeedit neu starten.');
+  const model = /^[\w.-]+$/.test(opts.model || '') ? opts.model : 'small';
+  progress(2, 'Sprachmodell wird geladen…');
+  const mfile = await whisperModel(model, (f) => progress(2 + f * 38, `Sprachmodell wird einmalig geladen… ${Math.round(f * 100)} %`));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vibeedit-'));
+  try {
+    const wav = path.join(tmpDir, 'audio.wav'), outBase = path.join(tmpDir, 'out');
+    progress(42, 'Ton wird vorbereitet…');
+    await run(S.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-i', S.video.path, '-vn', '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', wav]);
+    progress(48, 'Sprache wird erkannt…');
+    const lang = /^[a-z]{2}$|^auto$/.test(opts.language || '') ? opts.language : 'auto';
+    await run(S.whisper, ['-m', mfile, '-f', wav, '-l', lang, '-ml', '1', '-sow', '-oj', '-of', outBase, '-t', String(Math.max(2, Math.min(8, os.cpus().length)))], {
+      onOut: (d) => { const m = /progress\s*=\s*(\d+)%/.exec(d); if (m) progress(48 + +m[1] * 0.48, `Sprache wird erkannt… ${m[1]} %`); },
+    });
+    const j = JSON.parse(fs.readFileSync(outBase + '.json', 'utf8'));
+    const words = parseWhisperJson(j);
+    if (!words.length) throw new Error('Im Video wurde keine Sprache erkannt.');
+    return { words, segments: groupWords(words, M.clamp(Math.round(M.num(opts.words_per_line, 4)), 1, 12)), language: (j.result && j.result.language) || lang };
+  } finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
 }
 
 /* ───────────────────────── Browser-Kommandos ───────────────────────── */
@@ -222,7 +380,7 @@ async function startExport(opts, agent) {
   if (useFf) {
     const args = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-',
       '-ss', String(ts), '-t', String(srcDur), '-i', S.video.path, '-map', '0:v', '-map', '1:a?',
-      '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18',
+      '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p', '-c:v', 'libx264', '-preset', p.enhance.enabled ? 'medium' : 'veryfast', '-crf', p.enhance.enabled ? '16' : '18',
       '-c:a', 'aac', '-b:a', '192k', ...(p.speed !== 1 ? ['-filter:a', atempo(p.speed)] : []), '-shortest', '-movflags', '+faststart', job.out];
     job.proc = spawn(S.ffmpeg, args, { stdio: ['pipe', 'ignore', 'pipe'] });
     job.err = '';
@@ -230,10 +388,11 @@ async function startExport(opts, agent) {
     job.proc.stdin.on('error', () => {});
     job.proc.on('error', (e) => failJob(job, 'ffmpeg konnte nicht gestartet werden: ' + e.message));
     job.exit = new Promise((r) => job.proc.on('close', (code) => r(code)));
-    startDecoder(job, ts, srcDur, fps / p.speed);
+    startDecoder(job, ts, srcDur, fps / p.speed, p);
   }
   job.done = new Promise((resolve) => { job.finish = resolve; });
-  sendCmd('export', { id: job.id, mode: job.mode, fps, frames, start: ts, speed: p.speed }, 6 * 3600 * 1000)
+  const size = M.outputSize(p, S.video.width, S.video.height); job.size = size;
+  sendCmd('export', { id: job.id, mode: job.mode, fps, frames, start: ts, speed: p.speed, width: size.w, height: size.h }, 6 * 3600 * 1000)
     .then(() => (useFf ? finishFfmpeg(job) : null))
     .catch((e) => failJob(job, e.message));
   return job;
@@ -263,11 +422,18 @@ function jpegEnd(buf) {
   }
   return -1;
 }
-function startDecoder(job, ts, srcDur, rate) {
-  const W = S.video.width - (S.video.width % 2), Hh = S.video.height - (S.video.height % 2);
+function enhanceChain(p, W, H) {
+  const e = p.enhance || {}, f = [];
+  if (e.enabled && e.denoise !== false) { const d = (0.8 + 2 * e.strength).toFixed(2); f.push(`hqdn3d=${d}:${d}:${(d * 2.5).toFixed(2)}:${(d * 2.5).toFixed(2)}`); }
+  f.push(`scale=${W}:${H}:flags=lanczos`);
+  if (e.enabled) f.push(`unsharp=5:5:${(0.35 + 0.9 * e.strength).toFixed(2)}:5:5:0`, `eq=contrast=${(1 + 0.08 * e.strength).toFixed(3)}:saturation=${(1 + 0.15 * e.strength).toFixed(3)}:brightness=${(0.01 * e.strength).toFixed(3)}`);
+  return f.join(',');
+}
+function startDecoder(job, ts, srcDur, rate, p) {
+  const { w: W, h: Hh } = M.outputSize(p, S.video.width, S.video.height);
   job.q = []; job.decDone = false; job.srcWaiters = [];
   job.dec = spawn(S.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-ss', String(ts), '-t', String(srcDur), '-i', S.video.path, '-an',
-    '-vf', `fps=${rate},scale=${W}:${Hh}`, '-q:v', '2', '-f', 'image2pipe', '-c:v', 'mjpeg', '-'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    '-vf', `fps=${rate},${enhanceChain(p, W, Hh)}`, '-q:v', '2', '-f', 'image2pipe', '-c:v', 'mjpeg', '-'], { stdio: ['ignore', 'pipe', 'ignore'] });
   job.dec.on('error', (e) => failJob(job, 'ffmpeg-Decoder: ' + e.message));
   let acc = Buffer.alloc(0);
   const wake = () => { const w = job.srcWaiters; job.srcWaiters = []; w.forEach((f) => f()); };
@@ -313,7 +479,7 @@ function failJob(job, msg) {
   job.finish(job);
 }
 function jobText(job) {
-  if (job.status === 'done') return `✅ Export fertig: ${job.out}\n⚡ Dauer: ${fmtMs(job.ms)} (${job.frames} Frames, ${job.fps} fps, ${job.mode === 'ffmpeg' ? 'H.264-MP4 mit Originalton' : 'Browser-Aufnahme'})`;
+  if (job.status === 'done') return `✅ Export fertig: ${job.out}\n⚡ Dauer: ${fmtMs(job.ms)} (${job.frames} Frames, ${job.fps} fps, ${job.size ? job.size.w + '×' + job.size.h + ', ' : ''}${job.mode === 'ffmpeg' ? 'H.264-MP4 mit Originalton' : 'Browser-Aufnahme'})`;
   if (job.status === 'error') return `❌ Export fehlgeschlagen: ${job.error}`;
   return `⏳ Export läuft noch (${Math.round(job.progress * 100)} %, ${fmtMs(performance.now() - job.started)} bisher). Job-ID: ${job.id} – mit export_status abfragen.`;
 }
@@ -334,17 +500,24 @@ const TOOLS = [
   { name: 'open_video', description: 'Lädt eine Videodatei vom Mac in den Editor (ersetzt das aktuelle Projekt). Öffnet bei Bedarf die Vorschau im Browser.', inputSchema: { type: 'object', properties: { path: { type: 'string', description: 'Absoluter Pfad oder ~/…' } }, required: ['path'] } },
   { name: 'get_frames', description: 'Liefert Standbilder des Videos als Bilder mit Zeitstempel, damit du siehst, was passiert (Positionen für Tracking schätzen). rendered:true zeigt das Ergebnis MIT allen Bearbeitungen (zur Kontrolle).', inputSchema: { type: 'object', properties: { count: { type: 'number', description: 'Anzahl Frames (1–30, Standard 8), gleichmäßig verteilt' }, start: { type: 'number' }, end: { type: 'number' }, times: { type: 'array', items: { type: 'number' }, description: 'Genaue Zeitpunkte statt count' }, rendered: { type: 'boolean' }, width: { type: 'number', description: 'Bildbreite in px (Standard 640)' } } } },
   { name: 'get_project', description: 'Gibt das komplette Projekt (Ebenen, Filter, Tempo, Zuschnitt) als JSON zurück.', inputSchema: { type: 'object', properties: {} } },
-  { name: 'add_layer', description: 'Fügt eine Ebene hinzu (Text, Untertitel, Markierung, Spotlight, Verpixeln, Linie, Schweif, Label, Minimap, Fortschritt, Zoom). Schema:\n' + SCHEMA, inputSchema: { type: 'object', properties: { layer: { type: 'object', description: 'Ebene laut Schema' } }, required: ['layer'] } },
+  { name: 'add_layer', description: 'Fügt eine Ebene hinzu (Text, Untertitel, Markierung, Spotlight, Verpixeln, Linie, Schweif, Label, Minimap, Fortschritt, Zoom, Sticker, Bauchbinde, Effekt). Schema:\n' + SCHEMA, inputSchema: { type: 'object', properties: { layer: { type: 'object', description: 'Ebene laut Schema' } }, required: ['layer'] } },
   { name: 'update_layer', description: 'Ändert eine Ebene. patch wird oberflächlich gemerged (Arrays wie objects/track werden ersetzt).', inputSchema: { type: 'object', properties: { id: { type: 'string' }, patch: { type: 'object' } }, required: ['id', 'patch'] } },
   { name: 'remove_layer', description: 'Entfernt eine oder mehrere Ebenen.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, ids: { type: 'array', items: { type: 'string' } } } } },
-  { name: 'set_globals', description: 'Setzt globale Einstellungen: filter {brightness,contrast,saturate,blur,grayscale,sepia,hue,vignette}, speed (0.25–4), trim {start,end}. Nur übergebene Werte ändern sich.', inputSchema: { type: 'object', properties: { filter: { type: 'object' }, speed: { type: 'number' }, trim: { type: 'object' } } } },
+  { name: 'set_globals', description: 'Setzt globale Einstellungen: filter {brightness,contrast,saturate,blur,grayscale,sepia,hue,vignette}, speed (0.25–4), trim {start,end}, enhance (Quality Booster) {enabled, strength 0..1, denoise, upscale null|"1080p"|"1440p"|"4k"}. Nur übergebene Werte ändern sich.', inputSchema: { type: 'object', properties: { filter: { type: 'object' }, speed: { type: 'number' }, trim: { type: 'object' }, enhance: { type: 'object' } } } },
   { name: 'set_project', description: 'Ersetzt das gesamte Projekt (für große Umbauten). Format wie get_project.', inputSchema: { type: 'object', properties: { project: { type: 'object' } }, required: ['project'] } },
   { name: 'undo', description: 'Macht die letzte(n) Änderung(en) rückgängig.', inputSchema: { type: 'object', properties: { steps: { type: 'number' } } } },
   { name: 'redo', description: 'Stellt rückgängig gemachte Änderungen wieder her.', inputSchema: { type: 'object', properties: { steps: { type: 'number' } } } },
   { name: 'control_preview', description: 'Steuert die Vorschau: play, pause oder seek (springt zu time).', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['play', 'pause', 'seek'] }, time: { type: 'number' } }, required: ['action'] } },
   { name: 'export_video', description: 'Exportiert das bearbeitete Video. Mit ffmpeg: H.264-MP4 mit Originalton, schneller als Echtzeit. Ohne ffmpeg: Aufnahme im Browser (WebM, Echtzeit). Wartet bis ca. 50 s; danach export_status nutzen.', inputSchema: { type: 'object', properties: { path: { type: 'string', description: 'Zieldatei oder Ordner (optional, Standard ~/Movies/Vibeedit)' }, fps: { type: 'number' } } } },
   { name: 'export_status', description: 'Status eines laufenden Exports.', inputSchema: { type: 'object', properties: { id: { type: 'string' } } } },
+  { name: 'auto_captions', description: 'Erstellt automatisch Untertitel aus dem Ton des Videos (lokal mit whisper.cpp, Zeit je Wort). Ersetzt vorhandene Untertitel. Für „Mach Untertitel“.', inputSchema: { type: 'object', properties: { language: { type: 'string', description: '"de", "en", … oder "auto" (Standard)' }, style: { type: 'string', enum: ['tiktok', 'box', 'karaoke', 'pop', 'minimal', 'neon'] }, words_per_line: { type: 'number', description: 'Wörter pro Einblendung (Standard 4)' }, model: { type: 'string', description: 'whisper-Modell: tiny, base, small (Standard), medium' } } } },
+  { name: 'caption_words', description: 'Bearbeitet einzelne Wörter in den Untertiteln: unterstreichen, hervorheben, durchstreichen, färben, ersetzen, entfernen oder Markierung löschen. Groß-/Kleinschreibung und Satzzeichen egal.', inputSchema: { type: 'object', properties: { word: { type: 'string', description: 'Das Wort, z. B. "Raucher"' }, action: { type: 'string', enum: ['underline', 'highlight', 'strike', 'color', 'replace', 'remove', 'plain'] }, value: { type: 'string', description: 'Farbe (#ff0000) bei color, neuer Text bei replace' }, all: { type: 'boolean', description: 'Alle Vorkommen (Standard true), sonst nur das erste' }, time: { type: 'number', description: 'Nur im Untertitel, der zu dieser Sekunde läuft' }, layer_id: { type: 'string' } }, required: ['word', 'action'] } },
+  { name: 'wait_for_user_request', description: 'LIVE-MODUS: Wartet, bis der Nutzer im Vibeedit-Fenster eine Anfrage tippt oder spricht, und gibt sie zurück. Dann bearbeiten, report_progress, reply_to_user und sofort wieder wait_for_user_request aufrufen. Kommt nichts, einfach erneut aufrufen.', inputSchema: { type: 'object', properties: { timeout_sec: { type: 'number', description: 'Maximale Wartezeit (Standard passend zur App)' } } } },
+  { name: 'report_progress', description: 'Zeigt dem Nutzer den Fortschritt als Kreis mit Prozent auf dem Video. Bei längeren Aufträgen zwischendurch aufrufen.', inputSchema: { type: 'object', properties: { percent: { type: 'number', description: '0–100' }, message: { type: 'string', description: 'Kurz, was gerade passiert, z. B. "Markiere Autos 3/8"' } }, required: ['percent'] } },
+  { name: 'reply_to_user', description: 'Antwortet dem Nutzer im Chat des Vibeedit-Fensters (Live-Modus) und schließt den Fortschrittskreis ab. Kurz, auf Deutsch, mit Zeitangabe.', inputSchema: { type: 'object', properties: { message: { type: 'string' } }, required: ['message'] } },
 ];
+const TOOL_VERB = { get_frames: 'Schaut sich das Video an…', add_layer: 'Fügt eine Ebene hinzu…', update_layer: 'Passt an…', remove_layer: 'Entfernt Ebenen…', set_globals: 'Ändert Look & Tempo…', set_project: 'Baut das Projekt um…', export_video: 'Exportiert…', auto_captions: 'Erstellt Untertitel…', caption_words: 'Bearbeitet Untertitel…', open_video: 'Öffnet das Video…', undo: 'Macht rückgängig…', redo: 'Stellt wieder her…' };
+const PROMPTS = [{ name: 'live', title: 'Vibeedit Live-Modus', description: 'Claude hört auf den Chat im Vibeedit-Fenster (tippen oder sprechen) und bearbeitet jede Anfrage sofort.' }];
 
 const text = (t) => ({ type: 'text', text: t });
 const layerSummary = (L) => `${L.id} · ${M.TYPES[L.type].label} „${L.name}“ ${L.start.toFixed(1)}–${Math.min(L.end, 9999).toFixed(1)} s${L.visible === false ? ' (ausgeblendet)' : ''}`;
@@ -356,6 +529,7 @@ async function callTool(name, args = {}, agentName) {
   agent.lastCall = now;
   const taskMs = () => Date.now() - agent.taskStart;
   const timing = (proc, prev) => `⚡ verarbeitet in ${fmtMs(proc)}${prev != null ? ` · Vorschau aktualisiert nach ${fmtMs(prev)}` : ' · (Vorschau nicht geöffnet)'} · Auftrag bisher ${fmtMs(taskMs())}`;
+  if (TOOL_VERB[name] && agent.name !== 'Du') { if (!S.job || S.job.status !== 'running') startJob(agent.name, TOOL_VERB[name], false); bumpJob(agent.name, TOOL_VERB[name]); }
   agent.busy = true; broadcast('busy', { agent: agent.name, kind: agent.kind, tool: name });
   try {
     return await runTool();
@@ -385,7 +559,8 @@ async function callTool(name, args = {}, agentName) {
         const lines = [
           `Vibeedit ${VERSION} · Vorschau: ${S.clients.size ? 'geöffnet' : 'nicht geöffnet (' + URL_BASE + ')'} · Export: ${S.ffmpeg ? 'ffmpeg (MP4)' : 'Browser (WebM) – für MP4: brew install ffmpeg'}`,
           v ? `Video: ${v.name} · ${v.duration ? v.duration.toFixed(2) + ' s' : 'lädt…'} · ${v.width || '?'}×${v.height || '?'} · Datei: ${v.path}` : 'Video: keins geladen → open_video(path) aufrufen',
-          `Tempo ${S.project.speed}× · Zuschnitt ${S.project.trim.start}–${S.project.trim.end ?? 'Ende'} s · Filter: ${JSON.stringify(S.project.filter)}`,
+          `Tempo ${S.project.speed}× · Zuschnitt ${S.project.trim.start}–${S.project.trim.end ?? 'Ende'} s · Filter: ${JSON.stringify(S.project.filter)} · Quality Booster: ${S.project.enhance.enabled ? 'an' + (S.project.enhance.upscale ? ' (' + S.project.enhance.upscale + ')' : '') : 'aus'}`,
+          `Auto-Untertitel: ${S.whisper ? 'bereit (whisper.cpp)' : 'nicht installiert (brew install whisper-cpp)'} · Chat im Fenster: ${S.inbox.length} wartende Anfrage(n)`,
           `Ebenen (${S.project.layers.length}):`, ...S.project.layers.map((l) => '  ' + layerSummary(l)),
         ];
         if (!S.clients.size) openBrowser();
@@ -447,8 +622,9 @@ async function callTool(name, args = {}, agentName) {
         if (args.filter) p.filter = { ...p.filter, ...args.filter };
         if (args.speed != null) p.speed = args.speed;
         if (args.trim) p.trim = { ...p.trim, ...args.trim };
-        const t = await edit(p, 'Look & Tempo angepasst');
-        return { content: [text(`✅ Übernommen: Tempo ${M.normalize(p).speed}×, Zuschnitt ${JSON.stringify(M.normalize(p).trim)}, Filter ${JSON.stringify(M.normalize(p).filter)}\n${t}`)] };
+        if (args.enhance) p.enhance = { ...p.enhance, ...args.enhance };
+        const t = await edit(p, args.enhance && Object.keys(args).length === 1 ? `Quality Booster ${M.normalize(p).enhance.enabled ? 'an' : 'aus'}` : 'Look & Tempo angepasst');
+        return { content: [text(`✅ Übernommen: Tempo ${M.normalize(p).speed}×, Zuschnitt ${JSON.stringify(M.normalize(p).trim)}, Filter ${JSON.stringify(M.normalize(p).filter)}, Quality Booster ${JSON.stringify(M.normalize(p).enhance)}\n${t}`)] };
       }
       case 'set_project': {
         const t = await edit(args.project, 'Projekt neu gesetzt');
@@ -481,10 +657,95 @@ async function callTool(name, args = {}, agentName) {
         if (job.status === 'running') await Promise.race([job.done, sleep(40000)]);
         return { content: [text(jobText(job))], isError: job.status === 'error' };
       }
+      case 'auto_captions': {
+        await needVideo();
+        if (!S.job || S.job.status !== 'running' || S.job.agent !== agent.name) startJob(agent.name, 'Erstellt Untertitel…', false);
+        const act = activity({ agent: agent.name, kind: 'analyze', title: 'Auto-Untertitel', detail: 'Startet…', status: 'running', progress: 0 });
+        let lastB = 0;
+        const res = await autoCaptions(args, (pct, msg) => {
+          if (performance.now() - lastB < 250 && pct < 99) return; lastB = performance.now();
+          activity({ id: act.id, progress: pct / 100, detail: msg }); bumpJob(agent.name, msg, pct);
+        });
+        activity({ id: act.id, status: 'done', detail: `${res.segments.length} Untertitel · ${res.words.length} Wörter · Sprache ${res.language}`, ms: { process: performance.now() - t0 } });
+        const p = P(), d = S.video.duration;
+        let L = p.layers.find((l) => l.type === 'captions');
+        if (L) { L.segments = res.segments; if (args.style) L.style = args.style; }
+        else { L = M.normalizeLayer({ type: 'captions', name: 'Untertitel', style: args.style || 'tiktok', start: 0, end: d, segments: res.segments }, d); p.layers.push(L); }
+        const t = await edit(p, `Auto-Untertitel: ${res.segments.length} Einblendungen`);
+        if (agent.name === 'Du') endJob(`${res.segments.length} Untertitel erstellt`);
+        return { content: [text(`✅ ${res.segments.length} Untertitel (${res.words.length} Wörter, Sprache ${res.language}) in Ebene ${L.id}. Vorschau des Texts:\n${res.segments.slice(0, 12).map((s) => `${s.start.toFixed(1)}s ${s.text}`).join('\n')}${res.segments.length > 12 ? '\n…' : ''}\n${t}`)] };
+      }
+      case 'caption_words': {
+        const p = P(), layers = p.layers.filter((l) => l.type === 'captions' && (!args.layer_id || l.id === args.layer_id));
+        if (!layers.length) throw new Error('Es gibt noch keine Untertitel. Erst auto_captions oder add_layer(captions).');
+        const all = args.all !== false, act = String(args.action || '');
+        if (!['underline', 'highlight', 'strike', 'color', 'replace', 'remove', 'plain'].includes(act)) throw new Error('Unbekannte action: ' + act);
+        let hits = 0;
+        for (const L of layers) {
+          L.segments = (L.segments || []).map((sg) => {
+            if (args.time != null && !(args.time >= sg.start && args.time <= sg.end)) return sg;
+            if (!all && hits) return sg;
+            const r = M.editSegmentWords(sg, String(args.word), act, args.value, !all);
+            hits += r.hits; return r.seg;
+          }).filter((sg) => sg.text.trim());
+        }
+        if (!hits) {
+          const words = [...new Set(layers.flatMap((L) => (L.segments || []).flatMap((sg) => sg.text.split(/\s+/).map((w) => M.parseWord(w).text))))].slice(0, 60);
+          throw new Error(`Das Wort „${args.word}“ kommt in den Untertiteln nicht vor. Vorhandene Wörter: ${words.join(', ')}`);
+        }
+        const verb = { underline: 'unterstrichen', highlight: 'hervorgehoben', strike: 'durchgestrichen', color: 'gefärbt', replace: 'ersetzt', remove: 'entfernt', plain: 'zurückgesetzt' }[act];
+        const t = await edit(p, `„${args.word}“ ${verb} (${hits}×)`);
+        return { content: [text(`✅ „${args.word}“ ${verb} – ${hits} Stelle(n).\n${t}`)] };
+      }
+      case 'report_progress': {
+        if (!S.job || S.job.status !== 'running' || S.job.agent !== agent.name) startJob(agent.name, args.message || 'Arbeitet…', false);
+        bumpJob(agent.name, args.message ? String(args.message).slice(0, 120) : null, M.clamp(M.num(args.percent, 0), 0, 99));
+        return { content: [text(`✅ Fortschritt ${Math.round(S.job.percent)} % angezeigt.`)] };
+      }
+      case 'reply_to_user': {
+        const j = S.job && S.job.status === 'running' && S.job.agent === agent.name ? S.job : null;
+        const ms = j ? performance.now() - j.t0 : null;
+        pushChat({ role: 'ai', agent: agent.name, text: String(args.message || '').slice(0, 4000), ms });
+        endJob('Fertig');
+        const live = isLive(agent);
+        return { content: [text(`✅ Antwort im Vibeedit-Chat angezeigt${ms != null ? ` (Auftrag gesamt ${fmtMs(ms)})` : ''}.${live ? ' Rufe jetzt sofort wieder wait_for_user_request auf.' : ''}`)] };
+      }
       default:
         throw new Error('Unbekanntes Tool: ' + name);
     }
   }
+}
+
+/* Live-Modus: KI wartet (Long-Poll) auf die nächste Anfrage aus dem Chat */
+async function waitForUser(agentName, args, res) {
+  const a = agentEntry(agentName); a.liveAt = Date.now(); a.liveEnded = false;
+  if (S.job && S.job.status === 'running' && S.job.agent === a.name && S.job.fromChat) endJob('Fertig');
+  const def = /claude code/i.test(a.name) ? 240 : 50;
+  const timeout = M.clamp(M.num(args.timeout_sec, def), 5, 3600) * 1000;
+  let l;
+  const msgs = S.inbox.length ? S.inbox.splice(0) : await new Promise((resolve) => {
+    l = { agent: a.name, resolve: null };
+    const done = (v) => { if (!l.resolve) return; l.resolve = null; S.listeners = S.listeners.filter((x) => x !== l); clearTimeout(tm); clearInterval(beat); broadcast('live', liveInfo()); broadcast('agents', agentList()); resolve(v); };
+    l.resolve = done;
+    const tm = setTimeout(() => done(null), timeout);
+    const beat = setInterval(() => { a.lastSeen = Date.now(); }, 10000);
+    res.on('close', () => { if (!res.writableEnded) done(null); });
+    S.listeners.push(l); broadcast('live', liveInfo()); broadcast('agents', agentList());
+  });
+  a.lastSeen = Date.now(); a.liveAt = Date.now();
+  if (res.destroyed || res.writableEnded) { if (msgs) S.inbox.unshift(...msgs); broadcast('live', liveInfo()); return null; }
+  if (!msgs) return { content: [text('⏳ Noch keine neue Anfrage im Vibeedit-Chat. Rufe wait_for_user_request sofort erneut auf (Live-Modus läuft weiter, bis der Nutzer „Stopp“ sagt).')] };
+  for (const m of msgs) updateChat(m.id, { status: 'working', agent: a.name });
+  const textAll = msgs.map((m) => m.text).join('\n');
+  if (/^\s*(stopp?|stop live|live.?modus (beenden|aus)|beenden)\s*[.!]?\s*$/i.test(textAll)) {
+    a.liveEnded = true; for (const m of msgs) updateChat(m.id, { status: 'done' });
+    pushChat({ role: 'ai', agent: a.name, text: 'Live-Modus beendet. Sag mir in der Claude-App Bescheid, wenn ich wieder zuhören soll.' });
+    broadcast('live', liveInfo()); broadcast('agents', agentList());
+    return { content: [text('🛑 Der Nutzer hat den Live-Modus beendet. Rufe wait_for_user_request NICHT mehr auf.')] };
+  }
+  startJob(a.name, textAll.slice(0, 80), true, msgs.map((m) => m.id));
+  broadcast('live', liveInfo());
+  return { content: [text(`🗣️ Neue Anfrage aus dem Vibeedit-Chat (Video: ${S.video ? S.video.name : 'keins geladen'}, Wiedergabe bei ${S.playhead != null ? S.playhead.toFixed(2) + ' s' : '?'}):\n„${textAll}“\n\nBearbeite sie jetzt mit den Vibeedit-Tools. Bei längeren Aufträgen report_progress (Prozent). Zum Schluss reply_to_user (kurz, mit Zeitangabe) und danach sofort wieder wait_for_user_request.`)] };
 }
 
 /* ───────────────────────── HTTP ───────────────────────── */
@@ -551,8 +812,22 @@ function createServer(TOKEN) {
 
       if (req.method === 'POST' || (req.method === 'GET' && (p === '/api/ui/export/src' || p === '/api/ui/filmstrip'))) {
         switch (p) {
-          case '/api/agent/call': { const b = await readJson(req); return json(res, 200, await callTool(b.tool, b.args || {}, b.agent)); }
-          case '/api/agent/hello': { const b = await readJson(req); const a = agentEntry(b.agent); if (b.bye) a.lastSeen = 0; broadcast('agents', agentList()); return json(res, 200, { ok: true }); }
+          case '/api/agent/call': {
+            const b = await readJson(req);
+            if (b.tool === 'wait_for_user_request') { const r = await waitForUser(b.agent, b.args || {}, res); return r && json(res, 200, r); }
+            return json(res, 200, await callTool(b.tool, b.args || {}, b.agent));
+          }
+          case '/api/agent/prompt': return json(res, 200, { prompts: PROMPTS, live: LIVE_PROMPT });
+          case '/api/ui/chat': {
+            const b = await readJson(req), txt = String(b.text || '').trim();
+            if (!txt) return json(res, 400, { error: 'leer' });
+            if (b.playhead != null) S.playhead = +b.playhead;
+            return json(res, 200, { msg: userMessage(txt), live: liveInfo() });
+          }
+          case '/api/ui/chat/clear': { S.chat = []; S.inbox = []; broadcast('chat-reset', {}); broadcast('live', liveInfo()); return json(res, 200, {}); }
+          case '/api/ui/autocaptions': { const b = await readJson(req); return json(res, 200, await callTool('auto_captions', b, 'Du')); }
+          case '/api/ui/playhead': { const b = await readJson(req); S.playhead = +b.t; return json(res, 200, {}); }
+          case '/api/agent/hello': { const b = await readJson(req); const a = agentEntry(b.agent); if (b.bye) a.lastSeen = 0; broadcast('agents', agentList()); broadcast('live', liveInfo()); return json(res, 200, { ok: true }); }
           case '/api/agent/tools': return json(res, 200, { tools: TOOLS, instructions: INSTRUCTIONS });
           case '/api/ui/project': {
             const b = await readJson(req);
@@ -658,7 +933,7 @@ function createServer(TOKEN) {
 
 function start() {
   const TOKEN = getToken();
-  load(); detectFfmpeg();
+  load(); detectFfmpeg(); detectWhisper();
   const server = createServer(TOKEN);
   return new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -671,16 +946,16 @@ function start() {
 }
 
 /* ───────────────────────── Client (für MCP-Prozesse) ───────────────────────── */
-function request(method, p, body) {
+function request(method, p, body, signal) {
   const TOKEN = getToken();
   return new Promise((resolve, reject) => {
     const data = body ? Buffer.from(JSON.stringify(body)) : null;
-    const req = http.request({ host: HOST, port: PORT, path: p, method, headers: { host: 'localhost', 'x-vibeedit-token': TOKEN, ...(data ? { 'content-type': 'application/json', 'content-length': data.length } : {}) } }, (res) => {
+    const req = http.request({ host: HOST, port: PORT, path: p, method, signal, headers: { host: 'localhost', 'x-vibeedit-token': TOKEN, ...(data ? { 'content-type': 'application/json', 'content-length': data.length } : {}) } }, (res) => {
       const chunks = []; res.on('data', (c) => chunks.push(c));
       res.on('end', () => { try { resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString() || '{}') }); } catch (e) { reject(e); } });
     });
     req.on('error', reject);
-    req.setTimeout(10 * 60 * 1000, () => req.destroy(new Error('Timeout')));
+    req.setTimeout(65 * 60 * 1000, () => req.destroy(new Error('Timeout')));
     if (data) req.write(data);
     req.end();
   });
@@ -695,4 +970,4 @@ async function ensureServer() {
   throw new Error(`Vibeedit konnte nicht starten: Port ${PORT} ist von einem anderen Programm belegt. Setze in der MCP-Konfiguration env VIBEEDIT_PORT auf einen freien Port (z. B. 7338).`);
 }
 
-module.exports = { start, ensureServer, ping, request, TOOLS, INSTRUCTIONS, URL_BASE, PORT, VERSION, openBrowser, EXPORT_DIR };
+module.exports = { start, ensureServer, ping, request, TOOLS, INSTRUCTIONS, LIVE_PROMPT, PROMPTS, URL_BASE, PORT, VERSION, openBrowser, EXPORT_DIR, groupWords, parseWhisperJson };

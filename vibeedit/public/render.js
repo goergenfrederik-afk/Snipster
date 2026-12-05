@@ -2,10 +2,22 @@
 // Identisch für Vorschau, Frame-Analyse und Export (WYSIWYG).
 (function () {
   'use strict';
-  const { num, clamp, TYPES } = VEModel;
+  const { num, clamp, TYPES, parseWord } = VEModel;
   const lerp = (a, b, f) => a + (b - a) * f;
   const ease = (f) => (f < 0.5 ? 2 * f * f : 1 - Math.pow(-2 * f + 2, 2) / 2);
   const FONT = '-apple-system,BlinkMacSystemFont,"SF Pro Display","Inter",system-ui,sans-serif';
+  const FONTS = { sans: FONT, serif: '"New York","Iowan Old Style",Georgia,serif', mono: '"SF Mono",Menlo,ui-monospace,monospace', rounded: 'ui-rounded,"SF Pro Rounded","Nunito",' + FONT, impact: 'Impact,"Haettenschweiler","Arial Black",sans-serif', hand: '"Marker Felt","Chalkboard SE","Comic Sans MS",cursive' };
+  const fontOf = (L) => FONTS[L.font] || FONT;
+  const rnd = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+  const isDoc = typeof document !== 'undefined';
+  const mkCanvas = (w, h) => { if (!isDoc) return null; const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+  const scratch = {};
+  function snap(c, key = 'a') {
+    const src = c.canvas, w = src.width, h = src.height;
+    let s = scratch[key]; if (!s || s.width !== w || s.height !== h) s = scratch[key] = mkCanvas(w, h);
+    const sc = s.getContext('2d'); sc.setTransform(1, 0, 0, 1, 0, 0); sc.globalCompositeOperation = 'copy'; sc.drawImage(src, 0, 0); sc.globalCompositeOperation = 'source-over';
+    return s;
+  }
 
   function sampleTrack(track, t, keys, pad = 0.25) {
     if (!track || !track.length) return null;
@@ -41,79 +53,161 @@
     return p.join(' ') || 'none';
   }
 
-  /* ───── Kamera ───── */
+  /* ───── Kamera (Zoom-Ebenen + Wackeln + Zoom-Puls) ───── */
+  const active = (L, t) => L.visible !== false && t >= L.start && t <= L.end;
   function cameraAt(project, t) {
-    let cam = { x: 0.5, y: 0.5, scale: 1 };
+    let cam = { x: 0.5, y: 0.5, scale: 1, sx: 0, sy: 0, rot: 0 };
     for (const L of project.layers) {
-      if (L.type !== 'zoom' || L.visible === false || t < L.start || t > L.end) continue;
+      if (L.type !== 'zoom' || !active(L, t)) continue;
       const s = L.track && L.track.length ? sampleTrack(L.track, t, ['x', 'y', 'scale'], 1e9) : { x: num(L.x, 0.5), y: num(L.y, 0.5), scale: num(L.scale, 1.6) };
       if (!s) continue;
       const a = ease(layerAlpha(L, t, 0.5));
-      cam = { x: lerp(0.5, num(s.x, 0.5), a), y: lerp(0.5, num(s.y, 0.5), a), scale: lerp(1, Math.max(1, num(s.scale, 1.6)), a) };
+      cam = { ...cam, x: lerp(0.5, num(s.x, 0.5), a), y: lerp(0.5, num(s.y, 0.5), a), scale: lerp(1, Math.max(1, num(s.scale, 1.6)), a) };
+    }
+    for (const L of project.layers) {
+      if (L.type !== 'effect' || !active(L, t)) continue;
+      const k = num(L.intensity, 0.6) * layerAlpha(L, t, 0.15);
+      if (L.kind === 'shake') {
+        const amp = 0.012 * k;
+        cam.sx += amp * (Math.sin(t * 43.1) * 0.6 + Math.sin(t * 71.7 + 1.3) * 0.4);
+        cam.sy += amp * (Math.sin(t * 37.3 + 2.1) * 0.6 + Math.sin(t * 59.9) * 0.4);
+        cam.rot += 0.006 * k * Math.sin(t * 29.7);
+        cam.scale = Math.max(cam.scale, 1 + amp * 3);
+      } else if (L.kind === 'zoompulse') {
+        const ph = (((t - L.start) * num(L.bpm, 120)) / 60) % 1;
+        cam.scale *= 1 + 0.07 * k * Math.exp(-ph * 5);
+      }
     }
     return cam;
   }
   function applyCamera(c, cam, W, H) {
     const s = Math.max(1, cam.scale), hw = 0.5 / s;
     const cx = clamp(cam.x, hw, 1 - hw), cy = clamp(cam.y, hw, 1 - hw);
-    c.translate(W / 2, H / 2); c.scale(s, s); c.translate(-cx * W, -cy * H);
+    c.translate(W / 2 + cam.sx * W, H / 2 + cam.sy * H); if (cam.rot) c.rotate(cam.rot); c.scale(s, s); c.translate(-cx * W, -cy * H);
   }
 
   /* ───── Ebenen ───── */
+  // Ein-/Aus-Animationen für Text, Sticker usw.
+  function animState(L, t, size) {
+    const kin = clamp((t - L.start) / 0.38, 0, 1), kout = L.out ? clamp((L.end - t) / 0.32, 0, 1) : 1;
+    const o = { scale: 1, dx: 0, dy: 0, alpha: 1, blur: 0, rot: 0 };
+    const back = (k) => 1 + 2.2 * Math.pow(k - 1, 3) + 1.2 * Math.pow(k - 1, 2);
+    switch (L.anim || 'pop') {
+      case 'pop': o.scale = 0.6 + 0.4 * back(kin); o.alpha = Math.min(1, kin * 3); break;
+      case 'fade': o.alpha = ease(kin); break;
+      case 'slide': o.dy = (1 - ease(kin)) * size * 1.5; o.alpha = ease(kin); break;
+      case 'bounce': { const k = clamp((t - L.start) / 0.7, 0, 1); o.dy = -Math.abs(Math.cos(k * Math.PI * 2.5)) * (1 - k) * size * 2.2; o.alpha = Math.min(1, k * 5); break; }
+      case 'zoom': o.scale = 2.6 - 1.6 * ease(kin); o.alpha = ease(kin); break;
+      case 'blur': o.blur = (1 - ease(kin)) * size * 0.5; o.alpha = ease(kin); break;
+      case 'spin': o.rot = (1 - ease(kin)) * -Math.PI; o.scale = 0.3 + 0.7 * ease(kin); o.alpha = kin; break;
+    }
+    if (kout < 1) {
+      const e = ease(kout);
+      if (L.out === 'fade') o.alpha *= e;
+      else if (L.out === 'pop' || L.out === 'zoom') { o.scale *= L.out === 'zoom' ? 1 + (1 - e) * 1.5 : e; o.alpha *= e; }
+      else if (L.out === 'slide') { o.dy -= (1 - e) * size * 1.5; o.alpha *= e; }
+      else if (L.out === 'blur') { o.blur += (1 - e) * size * 0.5; o.alpha *= e; }
+      else o.alpha *= e;
+    }
+    return o;
+  }
+
   function drawText(c, L, t, W, H) {
     let x = num(L.x, 0.5), y = num(L.y, 0.5);
     if (L.track && L.track.length) { const s = sampleTrack(L.track, t, ['x', 'y'], 1e9); if (s) { x = s.x; y = s.y; } }
-    const size = num(L.size, 0.045) * H, anim = L.anim || 'pop', k = clamp((t - L.start) / 0.35, 0, 1);
-    let scale = 1, dy = 0, text = String(L.text ?? '');
-    if (anim === 'pop') scale = 0.6 + 0.4 * (1 + 2.2 * Math.pow(k - 1, 3) + 1.2 * Math.pow(k - 1, 2));
-    if (anim === 'slide') dy = (1 - ease(k)) * size * 1.5;
+    const size = num(L.size, 0.045) * H, anim = L.anim || 'pop', A = animState(L, t, size);
+    let text = String(L.text ?? '');
     if (anim === 'typewriter') text = text.slice(0, Math.ceil(text.length * clamp((t - L.start) / Math.max(0.3, text.length * 0.04), 0, 1)));
     c.save();
-    c.translate(x * W, y * H + dy); c.scale(scale, scale);
-    c.font = `${L.weight || 800} ${size}px ${FONT}`;
+    c.globalAlpha *= A.alpha;
+    if (A.blur > 0.3) c.filter = `blur(${A.blur.toFixed(1)}px)`;
+    c.translate(x * W + A.dx, y * H + A.dy); if (A.rot) c.rotate(A.rot); c.scale(A.scale, A.scale);
+    if (L.rotate) c.rotate((num(L.rotate, 0) * Math.PI) / 180);
+    c.font = `${L.weight || 800} ${size}px ${fontOf(L)}`;
     c.textAlign = 'center'; c.textBaseline = 'middle';
     const lines = text.split('\n'), lh = size * 1.18;
     const w = Math.max(1, ...lines.map((s) => c.measureText(s).width));
     if (L.bg) { c.fillStyle = L.bg; c.shadowColor = '#0006'; c.shadowBlur = size * 0.4; rr(c, -w / 2 - size * 0.55, -lines.length * lh / 2 - size * 0.3, w + size * 1.1, lines.length * lh + size * 0.6, size * 0.45); c.fill(); c.shadowBlur = 0; }
+    let fill = L.color || '#fff';
+    if (Array.isArray(L.gradient) && L.gradient.length >= 2) { const g = c.createLinearGradient(-w / 2, 0, w / 2, 0); L.gradient.forEach((col, i) => g.addColorStop(i / (L.gradient.length - 1), col)); fill = g; }
+    const glitch = anim === 'glitch' && (t - L.start < 0.6 || rnd(Math.floor(t * 12)) < 0.12);
     lines.forEach((s, i) => {
       const yy = (i - (lines.length - 1) / 2) * lh;
-      if (L.stroke || !L.bg) { c.lineWidth = size * 0.2; c.strokeStyle = L.stroke || '#000c'; c.lineJoin = 'round'; c.strokeText(s, 0, yy); }
-      c.fillStyle = L.color || '#fff'; c.fillText(s, 0, yy);
+      const drawStr = (dx, col, stroke = true) => {
+        if (anim === 'wave') {
+          let xx = -c.measureText(s).width / 2; c.textAlign = 'left';
+          [...s].forEach((ch, j) => { const oy = Math.sin(t * 6 - j * 0.45) * size * 0.12; if (stroke && (L.stroke || !L.bg)) c.strokeText(ch, xx + dx, yy + oy); c.fillStyle = col; c.fillText(ch, xx + dx, yy + oy); xx += c.measureText(ch).width; });
+          c.textAlign = 'center'; return;
+        }
+        if (stroke && (L.stroke || !L.bg)) c.strokeText(s, dx, yy);
+        c.fillStyle = col; c.fillText(s, dx, yy);
+      };
+      c.lineWidth = size * 0.2; c.strokeStyle = L.stroke || '#000c'; c.lineJoin = 'round';
+      if (glitch) {
+        const j = (rnd(Math.floor(t * 30) + i) - 0.5) * size * 0.35;
+        c.globalCompositeOperation = 'lighter'; drawStr(j, '#ff004c', false); drawStr(-j, '#00e5ff', false); c.globalCompositeOperation = 'source-over';
+      }
+      if (L.glow) { c.shadowColor = L.glow === true ? (L.color || '#fff') : L.glow; c.shadowBlur = size * 0.6; }
+      drawStr(0, fill);
+      c.shadowBlur = 0;
     });
     c.restore();
   }
 
   function wrapWords(c, words, maxW) {
-    const lines = [[]]; let w = 0; const space = c.measureText(' ').width;
-    words.forEach((word, i) => {
-      const ww = c.measureText(word).width;
+    const lines = [[]]; let w = 0; const fs = parseFloat(/(\d+(?:\.\d+)?)px/.exec(c.font)?.[1] || 20), space = Math.max(c.measureText(' ').width, fs * 0.3);
+    words.forEach((wd, i) => {
+      const ww = c.measureText(wd.text).width;
       if (lines[lines.length - 1].length && w + space + ww > maxW) { lines.push([]); w = 0; }
-      lines[lines.length - 1].push({ word, i, ww }); w += (w ? space : 0) + ww;
+      lines[lines.length - 1].push({ ...wd, i, ww }); w += (w ? space : 0) + ww;
     });
     return { lines, space };
   }
 
+  // Untertitel. Stile: tiktok (Standard), box, karaoke, pop, minimal, neon. Wörter können markiert sein (siehe parseWord).
   function drawCaptions(c, L, t, W, H) {
     const seg = (L.segments || []).find((s) => t >= s.start && t <= s.end);
     if (!seg) return;
-    const size = num(L.size, 0.052) * H, y = num(L.y, 0.74) * H, upper = L.uppercase !== false;
-    const words = seg.text.split(/\s+/).filter(Boolean).map((w) => (upper ? w.toUpperCase() : w));
-    const prog = clamp((t - seg.start) / Math.max(0.01, seg.end - seg.start), 0, 0.9999), cur = Math.floor(prog * words.length);
+    const style = L.style || (L.box ? 'box' : 'tiktok');
+    const size = num(L.size, 0.052) * H, y = num(L.y, 0.74) * H, upper = L.uppercase ?? style !== 'minimal';
+    const words = seg.text.split(/\s+/).filter(Boolean).map((raw) => { const w = parseWord(raw); if (upper) w.text = w.text.toUpperCase(); return w; });
+    if (!words.length) return;
+    let cur;
+    if (Array.isArray(seg.words) && seg.words.length === words.length) { cur = -1; seg.words.forEach((w, i) => { if (t >= num(w.start, seg.start)) cur = i; }); }
+    else cur = Math.floor(clamp((t - seg.start) / Math.max(0.01, seg.end - seg.start), 0, 0.9999) * words.length);
+    const wordStart = (i) => (Array.isArray(seg.words) && seg.words[i] ? num(seg.words[i].start, seg.start) : seg.start + ((seg.end - seg.start) * i) / words.length);
+    const hlCol = L.highlightColor || '#ffd400', base = L.color || '#fff';
     c.save();
-    c.font = `900 ${size}px ${FONT}`; c.textBaseline = 'middle'; c.textAlign = 'left'; c.lineJoin = 'round';
+    c.font = `${style === 'minimal' ? 700 : 900} ${size}px ${fontOf(L)}`; c.textBaseline = 'middle'; c.textAlign = 'left'; c.lineJoin = 'round';
     const { lines, space } = wrapWords(c, words, W * num(L.maxWidth, 0.84));
     const lh = size * 1.22, top = y - (lines.length - 1) * lh / 2;
+    if (style === 'minimal') {
+      const mw = Math.max(...lines.map((ln) => ln.reduce((a, o) => a + o.ww, 0) + space * (ln.length - 1)));
+      c.fillStyle = L.bg || '#000000a6'; rr(c, W / 2 - mw / 2 - size * 0.5, top - lh / 2 - size * 0.12, mw + size, lines.length * lh + size * 0.24, size * 0.35); c.fill();
+    }
     lines.forEach((ln, li) => {
       const lw = ln.reduce((a, o) => a + o.ww, 0) + space * (ln.length - 1);
       let x = W / 2 - lw / 2;
       for (const o of ln) {
-        const active = o.i === cur && L.highlight !== false, yy = top + li * lh;
+        const isCur = o.i === cur && L.highlight !== false, done = o.i < cur, yy = top + li * lh;
+        if (style === 'pop' && o.i > cur) { x += o.ww + space; continue; }
         c.save();
-        if (active) { const cx = x + o.ww / 2; c.translate(cx, yy); c.scale(1.08, 1.08); c.translate(-cx, -yy); }
-        if (active && L.box) { c.fillStyle = L.highlightColor || '#ffd400'; rr(c, x - size * 0.15, yy - size * 0.62, o.ww + size * 0.3, size * 1.2, size * 0.2); c.fill(); }
-        c.lineWidth = size * 0.22; c.strokeStyle = L.stroke || '#000'; c.strokeText(o.word, x, yy);
-        c.fillStyle = active ? (L.box ? (L.color || '#fff') : (L.highlightColor || '#ffd400')) : (L.color || '#fff');
-        c.fillText(o.word, x, yy);
+        let sc = 1;
+        if (isCur && style !== 'minimal') { const k = clamp((t - wordStart(o.i)) / 0.15, 0, 1); sc = style === 'pop' ? 0.6 + 0.5 * k - 0.02 * k : 1.08; }
+        if (sc !== 1) { const cx = x + o.ww / 2; c.translate(cx, yy); c.scale(sc, sc); c.translate(-cx, -yy); }
+        if (isCur && style === 'box') { c.fillStyle = hlCol; rr(c, x - size * 0.15, yy - size * 0.62, o.ww + size * 0.3, size * 1.2, size * 0.2); c.fill(); }
+        let col = o.color || (o.hl ? (L.markColor || hlCol) : base);
+        if (isCur && style !== 'box' && style !== 'minimal') col = o.color || hlCol;
+        if (style === 'karaoke' && (done || isCur)) col = o.color || hlCol;
+        if (style === 'minimal' && isCur) col = o.color || hlCol;
+        if (style !== 'minimal') { c.lineWidth = size * 0.22; c.strokeStyle = L.stroke || '#000'; c.strokeText(o.text, x, yy); }
+        if (style === 'neon' && (isCur || o.hl)) { c.shadowColor = col; c.shadowBlur = size * 0.7; }
+        c.fillStyle = col; c.fillText(o.text, x, yy); c.shadowBlur = 0;
+        if (o.ul || o.st) {
+          const ly = o.ul ? yy + size * 0.5 : yy, th = Math.max(2, size * 0.09);
+          if (style !== 'minimal') { c.fillStyle = '#000'; c.fillRect(x - th * 0.5, ly - th, o.ww + th, th * 2); }
+          c.fillStyle = o.st ? (L.strikeColor || '#ff3b3b') : col; c.fillRect(x, ly - th / 2, o.ww, th);
+        }
         c.restore();
         x += o.ww + space;
       }
@@ -275,31 +369,184 @@
     c.save(); c.fillStyle = L.track || '#ffffff33'; c.fillRect(0, y, W, h); c.fillStyle = L.color || '#7c5cff'; c.fillRect(0, y, W * f, h); c.restore();
   }
 
-  const DRAW = { text: drawText, captions: drawCaptions, highlight: drawHighlight, spotlight: drawSpotlight, blur: drawBlur, line: drawLine, trail: drawTrail, tag: drawTag, minimap: drawMinimap, progress: drawProgress };
+  function drawSticker(c, L, t, W, H) {
+    let x = num(L.x, 0.5), y = num(L.y, 0.5);
+    if (L.track && L.track.length) { const s = sampleTrack(L.track, t, ['x', 'y'], 1e9); if (s) { x = s.x; y = s.y; } }
+    const size = num(L.size, 0.12) * H, A = animState({ ...L, anim: L.anim || 'pop' }, t, size), u = t - L.start;
+    let dy = 0, rot = (num(L.rotate, 0) * Math.PI) / 180, sc = 1;
+    switch (L.loop) {
+      case 'float': dy = Math.sin(u * 2.2) * size * 0.08; rot += Math.sin(u * 1.6) * 0.06; break;
+      case 'spin': rot += u * 2.5; break;
+      case 'bounce': dy = -Math.abs(Math.sin(u * 4)) * size * 0.2; break;
+      case 'pulse': sc = 1 + Math.sin(u * 6) * 0.08; break;
+      case 'shake': rot += Math.sin(u * 30) * 0.12; break;
+      case 'wiggle': rot += Math.sin(u * 8) * 0.18; break;
+    }
+    c.save(); c.globalAlpha *= A.alpha;
+    c.translate(x * W + A.dx, y * H + A.dy + dy); c.rotate(rot + A.rot); c.scale(A.scale * sc, A.scale * sc);
+    c.font = `${size}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.shadowColor = '#0007'; c.shadowBlur = size * 0.12; c.shadowOffsetY = size * 0.04;
+    c.fillStyle = L.color || '#fff'; c.fillText(String(L.emoji || '🔥'), 0, 0);
+    c.restore();
+  }
+
+  function drawLowerThird(c, L, t, W, H) {
+    const size = num(L.size, 0.034) * H, x = num(L.x, 0.06) * W, y = num(L.y, 0.8) * H, acc = L.color || '#7c5cff';
+    const kin = clamp((t - L.start) / 0.6, 0, 1), kout = clamp((L.end - t) / 0.45, 0, 1), k = Math.min(ease(kin), ease(kout));
+    if (k <= 0) return;
+    c.save();
+    c.font = `800 ${size}px ${fontOf(L)}`; const tw = c.measureText(String(L.title || '')).width;
+    c.font = `500 ${size * 0.62}px ${fontOf(L)}`; const sw = c.measureText(String(L.subtitle || '')).width;
+    const pad = size * 0.55, bw = Math.max(tw, sw) + pad * 2, bh = size * (L.subtitle ? 2.15 : 1.5), bar = size * 0.22;
+    c.fillStyle = acc; c.fillRect(x, y - bh / 2, bar, bh * clamp(k * 1.6, 0, 1));
+    c.save(); c.beginPath(); c.rect(x + bar, y - bh / 2, bw * k, bh); c.clip();
+    c.fillStyle = L.bg || '#0b0b10e8'; c.fillRect(x + bar, y - bh / 2, bw, bh);
+    const off = (1 - k) * -bw * 0.4;
+    c.textAlign = 'left'; c.textBaseline = 'middle';
+    c.fillStyle = L.textColor || '#fff'; c.font = `800 ${size}px ${fontOf(L)}`; c.fillText(String(L.title || ''), x + bar + pad + off, y - (L.subtitle ? bh * 0.17 : 0));
+    if (L.subtitle) { c.fillStyle = L.subColor || '#b8b8c8'; c.font = `500 ${size * 0.62}px ${fontOf(L)}`; c.fillText(String(L.subtitle), x + bar + pad + off, y + bh * 0.24); }
+    c.restore(); c.restore();
+  }
+
+  /* ───── Effekte ───── */
+  const noiseTiles = [];
+  function noiseTile(i) {
+    if (!noiseTiles.length && isDoc) for (let k = 0; k < 4; k++) {
+      const nc = mkCanvas(256, 256), x = nc.getContext('2d'), img = x.createImageData(256, 256);
+      for (let p = 0; p < img.data.length; p += 4) { const v = Math.random() * 255; img.data[p] = img.data[p + 1] = img.data[p + 2] = v; img.data[p + 3] = 255; }
+      x.putImageData(img, 0, 0); noiseTiles.push(nc);
+    }
+    return noiseTiles[i % 4];
+  }
+  const LOOKS = { bw: 'grayscale(1) contrast(1.12)', noir: 'grayscale(1) contrast(1.55) brightness(0.9)', sepia: 'sepia(0.85) contrast(1.05)', warm: 'sepia(0.25) saturate(1.25) hue-rotate(-8deg)', cool: 'hue-rotate(12deg) saturate(0.9) brightness(1.04)', vivid: 'saturate(1.6) contrast(1.1)', fade: 'contrast(0.85) brightness(1.08) saturate(0.8)', teal: 'hue-rotate(-12deg) saturate(1.3) contrast(1.15)' };
+  function effectFilter(project, t, W) {
+    const p = [];
+    for (const L of project.layers) {
+      if (L.type !== 'effect' || !active(L, t)) continue;
+      const k = num(L.intensity, 0.6) * layerAlpha(L, t, 0.15);
+      if (L.kind === 'grade') p.push(LOOKS[L.look] || LOOKS.bw);
+      if (L.kind === 'blurfx') p.push(`blur(${(k * 14 * W / 1280).toFixed(1)}px)`);
+    }
+    return p.join(' ');
+  }
+  function drawEffect(c, L, t, W, H) {
+    const k = num(L.intensity, 0.6), u = t - L.start, len = Math.max(0.05, L.end - L.start), fr = Math.floor(t * 24), m = Math.min(W, H);
+    switch (L.kind) {
+      case 'flash': { const p = clamp(u / Math.min(len, 0.6), 0, 1); c.globalAlpha *= k * Math.pow(1 - p, 2) * 1.4; c.fillStyle = L.color || '#fff'; c.fillRect(0, 0, W, H); break; }
+      case 'fadeblack': { const p = clamp(u / len, 0, 1), dir = L.dir || 'dip'; const a = dir === 'in' ? 1 - p : dir === 'out' ? p : 1 - Math.abs(2 * p - 1); c.globalAlpha *= clamp(a, 0, 1); c.fillStyle = L.color || '#000'; c.fillRect(0, 0, W, H); break; }
+      case 'letterbox': { const h = num(L.amount, 0.12) * H * ease(clamp(u / 0.5, 0, 1)) * ease(clamp((L.end - t) / 0.5, 0, 1)); c.fillStyle = '#000'; c.fillRect(0, 0, W, h); c.fillRect(0, H - h, W, h); break; }
+      case 'grain': {
+        const tile = noiseTile(fr); if (!tile) break;
+        c.globalAlpha *= 0.12 + 0.35 * k; c.globalCompositeOperation = 'overlay';
+        const pat = c.createPattern(tile, 'repeat'); c.translate(rnd(fr) * 256, rnd(fr + 7) * 256); c.fillStyle = pat; c.fillRect(-256, -256, W + 512, H + 512);
+        break;
+      }
+      case 'vhs': {
+        const copy = snap(c);
+        c.globalCompositeOperation = 'screen'; c.globalAlpha = 0.28 * k; c.drawImage(copy, m * 0.006 * k, 0, W, H); c.drawImage(copy, -m * 0.004 * k, 0, W, H);
+        c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
+        c.fillStyle = `rgba(0,0,0,${0.18 * k})`; for (let yy = 0; yy < H; yy += Math.max(2, Math.round(H / 240))) c.fillRect(0, yy, W, 1);
+        const by = rnd(fr) * H, bh = H * (0.02 + 0.05 * rnd(fr + 3)); const tile = noiseTile(fr);
+        if (tile && rnd(fr + 11) < 0.7) { c.globalAlpha = 0.35 * k; c.drawImage(tile, 0, 0, 256, 32, 0, by, W, bh); c.globalAlpha = 1; }
+        c.fillStyle = '#fff'; c.font = `700 ${H * 0.035}px "VT323","SF Mono",Menlo,monospace`; c.textBaseline = 'top'; c.shadowColor = '#000'; c.shadowBlur = 4;
+        c.fillText('PLAY ▶', W * 0.05, H * 0.06);
+        const secs = Math.floor(t); c.fillText(`00:${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`, W * 0.05, H * 0.88);
+        break;
+      }
+      case 'glitch': {
+        if (rnd(fr * 1.7) > 0.35 + 0.5 * k) break;
+        const copy = snap(c), n = 3 + Math.round(8 * k);
+        for (let i = 0; i < n; i++) { const y = rnd(fr * 13 + i) * H, h = H * (0.01 + 0.07 * rnd(fr * 7 + i)), dx = (rnd(fr * 3 + i) - 0.5) * W * 0.12 * k; c.drawImage(copy, 0, y, W, h, dx, y, W, h); }
+        c.globalCompositeOperation = 'lighter'; c.globalAlpha = 0.25 * k;
+        c.fillStyle = '#ff004c'; c.fillRect(0, rnd(fr + 5) * H, W, H * 0.015);
+        c.fillStyle = '#00e5ff'; c.fillRect(0, rnd(fr + 9) * H, W, H * 0.01);
+        break;
+      }
+      case 'lightleak': {
+        c.globalCompositeOperation = 'screen';
+        const ph = u * 0.35;
+        for (const [col, ox, oy, r] of [[L.color || '#ff7a2f', 0.1 + 0.25 * Math.sin(ph), 0.2 + 0.15 * Math.cos(ph * 1.3), 0.7], ['#ff2f7a', 0.9 - 0.2 * Math.cos(ph * 0.8), 0.75, 0.55]]) {
+          const g = c.createRadialGradient(ox * W, oy * H, 0, ox * W, oy * H, r * Math.max(W, H)); g.addColorStop(0, col); g.addColorStop(1, 'rgba(0,0,0,0)');
+          c.globalAlpha = k * (0.45 + 0.15 * Math.sin(u * 2)); c.fillStyle = g; c.fillRect(0, 0, W, H);
+        }
+        break;
+      }
+      case 'speedlines': {
+        const n = Math.round(40 + 60 * k), cx = num(L.x, 0.5) * W, cy = num(L.y, 0.5) * H, R = Math.hypot(W, H);
+        c.fillStyle = L.color || '#fff'; c.globalAlpha *= 0.55 * k;
+        for (let i = 0; i < n; i++) {
+          const a = rnd(i * 3.1 + fr * 0.71) * Math.PI * 2, r0 = m * (0.32 + 0.25 * rnd(i + fr)), wd = 0.004 + 0.01 * rnd(i * 5 + fr);
+          c.beginPath(); c.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0); c.lineTo(cx + Math.cos(a - wd) * R, cy + Math.sin(a - wd) * R); c.lineTo(cx + Math.cos(a + wd) * R, cy + Math.sin(a + wd) * R); c.fill();
+        }
+        break;
+      }
+      case 'confetti': case 'snow': case 'rain': case 'hearts': {
+        const kind = L.kind, N = Math.round((kind === 'rain' ? 140 : 70) * (0.3 + k));
+        const cols = L.colors || ['#ff3b5c', '#ffd400', '#22d3ee', '#7c5cff', '#22c55e', '#ff8a3d'];
+        for (let i = 0; i < N; i++) {
+          const x0 = rnd(i), ph = rnd(i + 0.5), spd = kind === 'rain' ? 1.6 + rnd(i + 2) : kind === 'snow' ? 0.08 + 0.12 * rnd(i + 2) : 0.18 + 0.3 * rnd(i + 2);
+          let p = (u * spd + ph) % 1.2 - 0.1; const sz = m * (kind === 'rain' ? 0.002 : kind === 'snow' ? 0.004 + 0.006 * rnd(i + 4) : 0.012 + 0.012 * rnd(i + 4));
+          if (kind === 'hearts') p = 1.1 - p;
+          const x = (x0 + (kind === 'snow' ? 0.02 * Math.sin(u * 1.5 + i) : kind === 'hearts' ? 0.03 * Math.sin(u * 2 + i) : 0)) * W, y = p * H;
+          c.save(); c.translate(x, y);
+          if (kind === 'confetti') { c.rotate(u * (2 + 4 * rnd(i + 6)) + i); c.scale(1, Math.cos(u * 6 + i)); c.fillStyle = cols[i % cols.length]; c.fillRect(-sz / 2, -sz / 4, sz, sz / 2); }
+          else if (kind === 'snow') { c.globalAlpha *= 0.85; c.fillStyle = '#fff'; c.beginPath(); c.arc(0, 0, sz, 0, 7); c.fill(); }
+          else if (kind === 'rain') { c.globalAlpha *= 0.45; c.strokeStyle = '#cfe8ff'; c.lineWidth = sz; c.beginPath(); c.moveTo(0, 0); c.lineTo(-m * 0.006, m * 0.045); c.stroke(); }
+          else { c.globalAlpha *= clamp(p * 1.4, 0, 1); c.font = `${sz * 1.6}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`; c.textAlign = 'center'; c.fillText(L.emoji || '❤️', 0, 0); }
+          c.restore();
+        }
+        break;
+      }
+    }
+  }
+
+  const DRAW = { sticker: drawSticker, lowerthird: drawLowerThird, text: drawText, captions: drawCaptions, highlight: drawHighlight, spotlight: drawSpotlight, blur: drawBlur, line: drawLine, trail: drawTrail, tag: drawTag, minimap: drawMinimap, progress: drawProgress };
+
+  /* ───── Quality Booster (Vorschau-Annäherung; im MP4-Export macht das ffmpeg in echter Qualität) ───── */
+  function enhanceFilter(project, opts) {
+    const e = project.enhance;
+    if (!e || !e.enabled || opts.noEnhance) return '';
+    const s = num(e.strength, 0.6);
+    return `contrast(${(1 + 0.1 * s).toFixed(3)}) saturate(${(1 + 0.18 * s).toFixed(3)}) brightness(${(1 + 0.02 * s).toFixed(3)})`;
+  }
+  const join = (...f) => f.filter((x) => x && x !== 'none').join(' ') || 'none';
 
   /* ───── Haupt-Renderfunktion ───── */
+  const EFFECT_TOP = new Set(['flash', 'fadeblack']);
   function renderFrame(c, src, t, project, W, H, opts = {}) {
     c.save();
     c.fillStyle = '#000'; c.fillRect(0, 0, W, H);
     const cam = cameraAt(project, t);
+    const ready = src && (src.readyState === undefined || src.readyState >= 2);
+    const base = join(filterString(project.filter), effectFilter(project, t, W));
     c.save(); applyCamera(c, cam, W, H);
-    if (src && (src.readyState === undefined || src.readyState >= 2)) { c.filter = filterString(project.filter); c.drawImage(src, 0, 0, W, H); c.filter = 'none'; }
-    const run = (space) => {
+    if (ready) { c.filter = join(enhanceFilter(project, opts), base); c.drawImage(src, 0, 0, W, H); c.filter = 'none'; }
+    const run = (space, filterFn) => {
       for (const L of project.layers) {
-        if (L.visible === false || t < L.start || t > L.end || L.type === 'zoom' || TYPES[L.type].space !== space) continue;
-        const fn = DRAW[L.type]; if (!fn) continue;
-        c.save(); c.globalAlpha = layerAlpha(L, t);
+        if (!active(L, t) || L.type === 'zoom' || TYPES[L.type].space !== space || (filterFn && !filterFn(L))) continue;
+        const fn = space === 'effect' ? drawEffect : DRAW[L.type]; if (!fn) continue;
+        c.save(); c.globalAlpha = layerAlpha(L, t, space === 'effect' ? 0.15 : 0);
         try { fn(c, L, t, W, H, src, project, opts); } catch (e) { if (opts.onError) opts.onError(L, e); }
         c.restore();
       }
     };
     run('world');
     c.restore();
+    // Vorher/Nachher-Vergleich (linke Hälfte ohne Quality Booster)
+    const cmp = opts.compare && project.enhance && project.enhance.enabled && ready ? clamp(num(opts.compare, 0.5), 0.02, 0.98) : 0;
+    if (cmp) { c.save(); c.beginPath(); c.rect(0, 0, W * cmp, H); c.clip(); c.save(); applyCamera(c, cam, W, H); c.filter = base; c.drawImage(src, 0, 0, W, H); c.filter = 'none'; c.restore(); c.restore(); }
     const v = project.filter.vignette;
     if (v > 0) { const g = c.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.hypot(W, H) / 2); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, `rgba(0,0,0,${clamp(v, 0, 1)})`); c.fillStyle = g; c.fillRect(0, 0, W, H); }
+    run('effect', (L) => !EFFECT_TOP.has(L.kind));
     run('screen');
+    run('effect', (L) => EFFECT_TOP.has(L.kind));
+    if (cmp) {
+      c.fillStyle = '#fff'; c.fillRect(W * cmp - 1, 0, 2, H);
+      c.font = `700 ${H * 0.022}px ${FONT}`; c.textBaseline = 'top';
+      for (const [txt, x, al] of [['VORHER', W * cmp - H * 0.02, 'right'], ['NACHHER ✨', W * cmp + H * 0.02, 'left']]) { c.textAlign = al; c.fillStyle = '#000a'; const tw = c.measureText(txt).width; rr(c, al === 'right' ? x - tw - H * 0.012 : x - H * 0.012, H * 0.03, tw + H * 0.024, H * 0.036, H * 0.01); c.fill(); c.fillStyle = '#fff'; c.fillText(txt, x, H * 0.037); }
+    }
     c.restore();
   }
 
-  self.VERender = { renderFrame, sampleTrack, filterString };
+  self.VERender = { renderFrame, sampleTrack, filterString, LOOKS };
 })();

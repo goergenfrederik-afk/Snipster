@@ -49,15 +49,26 @@ if (fs.existsSync(codexDir) || has('codex')) {
   try {
     let toml = fs.existsSync(codexCfg) ? fs.readFileSync(codexCfg, 'utf8') : '';
     toml = toml.replace(/\n?\[mcp_servers\.vibeedit\][\s\S]*?(?=\n\[|$)/, '');
-    const block = `\n[mcp_servers.vibeedit]\ncommand = ${JSON.stringify(NODE)}\nargs = [${JSON.stringify(MCP)}]\ntool_timeout_sec = 180\n`;
+    const block = `\n[mcp_servers.vibeedit]\ncommand = ${JSON.stringify(NODE)}\nargs = [${JSON.stringify(MCP)}]\ntool_timeout_sec = 600\n`;
     if (!DRY) { fs.mkdirSync(codexDir, { recursive: true }); backup(codexCfg); fs.writeFileSync(codexCfg, toml.replace(/\s*$/, '\n') + block); }
     ok('Codex eingetragen → Codex neu starten');
   } catch (e) { warn('Codex: ' + e.message); }
 } else info('Codex nicht gefunden – übersprungen');
 
-// 4) ffmpeg
+// 4) Programm auf dem Schreibtisch (Doppelklick startet Vibeedit)
+if (process.platform === 'darwin') {
+  if (DRY) ok('Vibeedit.app würde auf den Schreibtisch gelegt');
+  else { try { require('./desktop').mac(); } catch (e) { warn('Desktop-Programm: ' + e.message); } }
+}
+
+// 5) ffmpeg
 const ff = ['ffmpeg', '/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg'].some((p) => { try { execFileSync(p, ['-version'], { stdio: 'ignore' }); return true; } catch { return false; } });
 if (ff) ok('ffmpeg gefunden → Export als MP4 mit Originalton');
-else warn('ffmpeg fehlt → Export nur als Browser-Aufnahme. Für MP4:  brew install ffmpeg');
+else warn('ffmpeg fehlt → Export nur als Browser-Aufnahme, kein Quality Booster. Für MP4:  brew install ffmpeg');
 
-console.log(`\nFertig${DRY ? ' (Probelauf, nichts geändert)' : ''}! Starte den Editor mit  npm start  und sag dann z. B. in Claude:\n  „Öffne ~/Movies/clip.mp4 in Vibeedit und markiere alle Autos rot“\n`);
+// 6) whisper.cpp für Auto-Untertitel
+const wh = ['whisper-cli', '/opt/homebrew/bin/whisper-cli', '/usr/local/bin/whisper-cli', 'whisper-cpp'].some((p) => { try { execFileSync(p, ['--help'], { stdio: 'ignore' }); return true; } catch { return false; } });
+if (wh) ok('whisper.cpp gefunden → Auto-Untertitel aus dem Ton (lokal)');
+else info('Auto-Untertitel (optional): brew install whisper-cpp   – das Sprachmodell lädt Vibeedit beim ersten Mal selbst');
+
+console.log(`\nFertig${DRY ? ' (Probelauf, nichts geändert)' : ''}! Öffne Vibeedit per Doppelklick auf dem Schreibtisch (oder  npm start).\nLive-Modus: in Claude Code  /mcp__vibeedit__live  – oder in der Claude-App: „Starte den Vibeedit Live-Modus“.\nDann tippst oder sprichst du deine Wünsche direkt im Vibeedit-Fenster.\n`);

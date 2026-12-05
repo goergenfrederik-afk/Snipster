@@ -6,6 +6,7 @@ const core = require('./core');
 
 let agent = 'KI';
 let ready = null;
+const inflight = new Map();
 const log = (...a) => process.stderr.write('[vibeedit] ' + a.join(' ') + '\n');
 const send = (msg) => process.stdout.write(JSON.stringify(msg) + '\n');
 const friendly = (info) => {
@@ -33,7 +34,7 @@ async function handle(msg) {
         server().then(() => core.request('POST', '/api/agent/hello', { agent })).catch((e) => log(e.message));
         return reply({
           protocolVersion: (params && params.protocolVersion) || '2025-06-18',
-          capabilities: { tools: { listChanged: false } },
+          capabilities: { tools: { listChanged: false }, prompts: { listChanged: false } },
           serverInfo: { name: 'vibeedit', title: 'Vibeedit – KI-Video-Editor', version: core.VERSION },
           instructions: core.INSTRUCTIONS,
         });
@@ -41,17 +42,32 @@ async function handle(msg) {
       case 'tools/list': return reply({ tools: core.TOOLS });
       case 'tools/call': {
         await server();
-        const r = await core.request('POST', '/api/agent/call', { tool: params.name, args: params.arguments || {}, agent });
-        if (r.status !== 200) return reply({ content: [{ type: 'text', text: '❌ ' + (r.body.error || 'Serverfehler') }], isError: true });
-        return reply(r.body);
+        const ac = new AbortController(); inflight.set(id, ac);
+        // Bei langem Warten (Live-Modus) regelmäßig Fortschritt melden, damit die App nicht abbricht
+        const token = params._meta && params._meta.progressToken;
+        let n = 0; const beat = token != null ? setInterval(() => send({ jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken: token, progress: ++n, message: 'Vibeedit wartet…' } }), 15000) : null;
+        try {
+          const r = await core.request('POST', '/api/agent/call', { tool: params.name, args: params.arguments || {}, agent }, ac.signal);
+          if (r.status !== 200) return reply({ content: [{ type: 'text', text: '❌ ' + (r.body.error || 'Serverfehler') }], isError: true });
+          return reply(r.body);
+        } finally { clearInterval(beat); inflight.delete(id); }
+      }
+      case 'notifications/cancelled': {
+        const ac = params && inflight.get(params.requestId); if (ac) ac.abort();
+        return;
       }
       case 'resources/list': return reply({ resources: [] });
-      case 'prompts/list': return reply({ prompts: [] });
+      case 'prompts/list': return reply({ prompts: core.PROMPTS });
+      case 'prompts/get': {
+        if (!params || params.name !== 'live') return fail(-32602, 'Unbekannter Prompt');
+        return reply({ description: core.PROMPTS[0].description, messages: [{ role: 'user', content: { type: 'text', text: core.LIVE_PROMPT } }] });
+      }
       default:
         if (id === undefined) return; // Notification
         return fail(-32601, 'Methode nicht gefunden: ' + method);
     }
   } catch (e) {
+    if (e && e.name === 'AbortError') return;
     if (method === 'tools/call') return reply({ content: [{ type: 'text', text: '❌ ' + e.message }], isError: true });
     fail(-32603, e.message);
   }

@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Vibeedit</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%237c5cff'/><stop offset='1' stop-color='%23ff5ca8'/></linearGradient></defs><rect width='32' height='32' rx='8' fill='url(%23g)'/><path d='M12 9l11 7-11 7z' fill='white'/></svg>">
+<link rel="apple-touch-icon" href="icon.png">
 <link rel="stylesheet" href="style.css">
 <script>window.VE_TOKEN = '__VE_TOKEN__';</script>
 </head>
@@ -40,6 +41,11 @@
       <canvas id="canvas" width="1280" height="720"></canvas>
       <div class="hud tl"><span class="tc" id="hudTc">00:00.00</span></div>
       <div class="hud tr" id="working"><span class="spin"></span><span id="workingText">Claude arbeitet…</span></div>
+      <div class="ring" id="ring">
+        <div class="ring-c"><svg viewBox="0 0 80 80"><defs><linearGradient id="rg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7c5cff"/><stop offset="1" stop-color="#ff5ca8"/></linearGradient></defs><circle cx="40" cy="40" r="34" class="bg"/><circle cx="40" cy="40" r="34" class="fg" id="ringArc"/></svg><b id="ringPct">0 %</b></div>
+        <div class="ring-t"><b id="ringWho">Claude</b><span id="ringMsg">arbeitet…</span><small id="ringTime"></small></div>
+      </div>
+      <button class="hud bl" id="bCompare" hidden>◐ Vorher / Nachher</button>
       <div class="toasts" id="toasts"></div>
       <div class="empty" id="empty">
         <div class="empty-card">
@@ -68,13 +74,25 @@
 
   <!-- Rechts: Aktivität / Verbinden / Ideen -->
   <aside class="panel right">
-    <div class="tabs"><button class="tab on" data-tab="activity">Aktivität</button><button class="tab" data-tab="connect">KI verbinden</button><button class="tab" data-tab="ideas">Ideen</button></div>
-    <div class="tabbody on" id="tab-activity">
+    <div class="tabs"><button class="tab on" data-tab="chat">💬 Chat</button><button class="tab" data-tab="fx">✦ Effekte</button><button class="tab" data-tab="activity">Aktivität</button><button class="tab" data-tab="connect">Verbinden</button></div>
+    <div class="tabbody on" id="tab-chat">
+      <div class="livebar" id="livebar"></div>
+      <div class="chat" id="chat"></div>
+      <div class="composer">
+        <div class="interim" id="interim"></div>
+        <div class="cbar">
+          <button class="mic" id="bMic" title="Sprechen (Mikrofon)"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg></button>
+          <textarea id="chatIn" rows="1" placeholder="Was soll ich am Video ändern? (Enter = senden)"></textarea>
+          <button class="send" id="bSend" title="Senden (Enter)"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+        </div>
+      </div>
+    </div>
+    <div class="tabbody" id="tab-fx"></div>
+    <div class="tabbody" id="tab-activity">
       <div class="statrow"><div><b id="stEdits">0</b><span>Bearbeitungen</span></div><div><b id="stAvg">–</b><span>Ø bis Vorschau</span></div><div><b id="stLast">–</b><span>Letzter Auftrag</span></div></div>
       <div class="feed" id="feed"><div class="empty-small">Hier siehst du live, was Claude oder Codex an deinem Video macht – und wie schnell.</div></div>
     </div>
     <div class="tabbody" id="tab-connect"></div>
-    <div class="tabbody" id="tab-ideas"></div>
   </aside>
 
   <!-- Unten: Timeline -->
