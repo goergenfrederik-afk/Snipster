@@ -18,35 +18,11 @@ function mac() {
   const log = path.join(os.homedir(), '.vibeedit', 'server.log');
   const script = `-- Vibeedit starten
 on run
-  set serverOK to false
   try
-    do shell script "curl -s -m 1 http://127.0.0.1:${PORT}/api/ping | grep -q vibeedit"
-    set serverOK to true
+    do shell script "mkdir -p ~/.vibeedit; cd " & quoted form of ${q(DIR)} & " && VIBEEDIT_PORT=${PORT} " & quoted form of ${q(NODE)} & " launch.js >> " & quoted form of ${q(log)} & " 2>&1"
+  on error
+    display dialog "Vibeedit konnte nicht starten. Details stehen in ~/.vibeedit/server.log" buttons {"OK"} default button 1 with icon caution
   end try
-  if not serverOK then
-    do shell script "mkdir -p ~/.vibeedit; cd " & quoted form of ${q(DIR)} & " && VIBEEDIT_PORT=${PORT} nohup " & quoted form of ${q(NODE)} & " server.js --no-open > " & quoted form of ${q(log)} & " 2>&1 &"
-    repeat 40 times
-      delay 0.15
-      try
-        do shell script "curl -s -m 1 http://127.0.0.1:${PORT}/api/ping | grep -q vibeedit"
-        set serverOK to true
-        exit repeat
-      end try
-    end repeat
-  end if
-  if not serverOK then
-    display dialog "Vibeedit konnte nicht starten. Details: ~/.vibeedit/server.log" buttons {"OK"} default button 1 with icon caution
-    return
-  end if
-  set opened to false
-  repeat with b in {"Google Chrome", "Microsoft Edge", "Brave Browser", "Arc"}
-    try
-      do shell script "open -na " & quoted form of (b as text) & " --args --app=http://localhost:${PORT} --window-size=1500,920"
-      set opened to true
-      exit repeat
-    end try
-  end repeat
-  if not opened then open location "http://localhost:${PORT}"
 end run
 `;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vibeedit-app-'));

@@ -583,6 +583,7 @@ function renderConnect() {
     row(true, `Vibeedit-Server läuft (Version ${esc(st.version || '')})`),
     row(st.agents.length > 0, st.agents.length ? `Verbunden: ${st.agents.map((a) => a.name).join(', ')}` : 'Keine KI verbunden – Claude/Codex nach dem Einrichten neu starten'),
     row((lv.listening || []).length + (lv.live || []).length > 0, (lv.listening || []).length + (lv.live || []).length ? 'Live-Modus aktiv – der Chat wird bearbeitet' : 'Live-Modus aus – im Chat-Tab steht, wie du ihn startest'),
+    row(!!lv.auto, lv.auto ? 'Claude Code gefunden – der Chat hier funktioniert automatisch (über dein Claude-Abo)' : 'Claude Code (Terminal-Programm) nicht gefunden – für den Chat den Live-Modus starten'),
     row(st.ffmpeg, st.ffmpeg ? 'ffmpeg: MP4-Export mit Ton + Quality Booster' : 'ffmpeg fehlt (brew install ffmpeg)'),
     row(st.whisper, st.whisper ? 'whisper.cpp: Auto-Untertitel bereit' : 'Auto-Untertitel: brew install whisper-cpp')));
   wrap.append(el('div', { class: 'cbox' }, el('h4', {}, '🚀 Automatisch einrichten'), el('p', {}, 'Im Terminal im Vibeedit-Ordner ausführen – trägt Vibeedit in Claude Desktop, Claude Code und Codex ein:'), codeBox(`cd ${q(s.dir)} && npm run setup`)));
@@ -873,9 +874,12 @@ const SUGG = ['Mach Untertitel', 'Unterstreiche das Wort …', 'Quality Booster 
 function renderLive() {
   const b = $('livebar'); if (!b) return;
   const lv = st.live || {}, who = (lv.listening && lv.listening[0]) || (lv.live && lv.live[0]);
-  b.className = 'livebar' + (who ? ' on' : '');
+  b.className = 'livebar' + (who || lv.auto ? ' on' : '');
   b.innerHTML = '';
-  if (who) {
+  if (!who && lv.auto) {
+    b.append(el('div', { class: 'st' }, el('span', { class: 'dot' }), el('span', {}, el('b', {}, 'Claude'), lv.autoBusy ? ' arbeitet an deiner Anfrage…' : ' ist bereit – schreib oder sprich einfach.'),
+      lv.autoBusy ? el('a', { style: 'margin-left:auto', onclick: () => api('/api/ui/stop') }, 'Stopp') : el('a', { style: 'margin-left:auto', title: 'Claude vergisst den bisherigen Verlauf', onclick: () => api('/api/ui/newchat') }, 'Neuer Chat')));
+  } else if (who) {
     const busy = st.job && st.job.status === 'running' && st.job.fromChat;
     b.append(el('div', { class: 'st' }, el('span', { class: 'dot' }), el('span', {}, el('b', {}, who), busy ? ' arbeitet an deiner Anfrage…' : lv.listening.length ? ' hört zu – schreib oder sprich einfach.' : ' ist im Live-Modus.')));
   } else {
@@ -901,7 +905,7 @@ function msgEl(m) {
     if (m.status === 'done') meta.append(el('span', {}, '✓ erledigt'));
     if (m.status === 'local') meta.append(el('span', {}, '✓'));
   } else if (m.ms != null) meta.append(el('span', { class: 'chip' }, `⚡ ${fmtMs(m.ms)}`));
-  return el('div', { class: 'msg ' + m.role, 'data-id': m.id }, m.role === 'ai' ? el('div', { class: 'who' }, m.agent || 'KI') : null, m.text, meta.childNodes.length ? meta : null);
+  return el('div', { class: 'msg ' + m.role + (m.error ? ' err' : ''), 'data-id': m.id }, m.role === 'ai' ? el('div', { class: 'who' }, m.agent || 'KI') : null, m.text, meta.childNodes.length ? meta : null);
 }
 function renderChat() {
   const box = $('chat'); box.innerHTML = '';
@@ -939,7 +943,8 @@ async function sendChat(text) {
   text = String(text || '').trim(); if (!text) return;
   $('chatIn').value = ''; autoGrow();
   const lv = st.live || {};
-  if (!(lv.listening && lv.listening.length) && !(lv.live && lv.live.length)) {
+  const aiReady = (lv.listening && lv.listening.length) || (lv.live && lv.live.length);
+  if (!aiReady && (!lv.auto || text.split(/\s+/).length <= 4)) {
     lastQ = text;
     const q = QUICK.find(([re, not]) => re.test(text) && !(not && not.test(text)));
     if (q) {
@@ -953,27 +958,62 @@ async function sendChat(text) {
   await api('/api/ui/chat', { text, playhead: video.currentTime }); // Status kommt per Live-Event
 }
 let rec = null;
+const micUI = (on, txt) => { $('bMic').classList.toggle('rec', on); $('interim').textContent = txt || ''; $('interim').classList.toggle('on', !!txt); };
+async function startMic() {
+  // 1) Mikrofon-Erlaubnis holen (zeigt die Abfrage von Browser/macOS)
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch (e) {
+    micUI(false);
+    return toast(e.name === 'NotAllowedError' ? 'Mikrofon ist blockiert. Erlaube es: Systemeinstellungen → Datenschutz & Sicherheit → Mikrofon → Google Chrome einschalten, dann Vibeedit neu öffnen.' : 'Kein Mikrofon gefunden: ' + esc(e.message), { err: true, timeout: 12000 });
+  }
+  // 2) Lokal mit whisper.cpp (kein Internet nötig), sonst Spracherkennung des Browsers
+  if (st.whisper && window.MediaRecorder) {
+    const mr = new MediaRecorder(stream), chunks = [];
+    rec = { stop: () => mr.state !== 'inactive' && mr.stop() };
+    mr.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    mr.onstop = async () => {
+      stream.getTracks().forEach((t) => t.stop()); rec = null;
+      micUI(false, '🎙️ Wird erkannt…');
+      try {
+        const r = await fetch('/api/ui/transcribe', { method: 'PUT', headers: { 'x-vibeedit-token': TOKEN }, body: new Blob(chunks) }).then((x) => x.json());
+        micUI(false);
+        if (r.text) sendChat(r.text); else toast(r.error ? 'Spracherkennung: ' + esc(r.error) : 'Ich habe nichts verstanden – nochmal?', { err: !!r.error });
+      } catch (e) { micUI(false); toast('Spracherkennung fehlgeschlagen.', { err: true }); }
+    };
+    mr.start(); micUI(true, '🎙️ Ich höre zu… (nochmal klicken = fertig)');
+    // automatisch stoppen, wenn 1,5 s Stille
+    try {
+      const ac = new AudioContext(), an = ac.createAnalyser(), data = new Uint8Array(an.fftSize); ac.createMediaStreamSource(stream).connect(an);
+      let lastLoud = performance.now(), spoke = false; const t0 = performance.now();
+      const chk = () => { if (mr.state === 'inactive') { ac.close(); return; } an.getByteTimeDomainData(data); let m = 0; for (const v of data) m = Math.max(m, Math.abs(v - 128)); if (m > 10) { lastLoud = performance.now(); spoke = true; } if ((spoke && performance.now() - lastLoud > 1500) || performance.now() - t0 > 30000) mr.stop(); else setTimeout(chk, 100); };
+      chk();
+    } catch {}
+    return;
+  }
+  stream.getTracks().forEach((t) => t.stop());
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return toast('Spracheingabe: Installiere einmal  brew install whisper-cpp  (läuft lokal), oder nutze die Mac-Diktierfunktion (2× Fn).', { err: true, timeout: 10000 });
+  const r = new SR(); rec = r; r.lang = 'de-DE'; r.interimResults = true; r.continuous = false;
+  let finalText = '';
+  r.onresult = (e) => {
+    let interim = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) { if (e.results[i].isFinal) finalText += e.results[i][0].transcript; else interim += e.results[i][0].transcript; }
+    micUI(true, '🎙️ ' + (finalText + interim)); $('chatIn').value = (finalText + interim).trim(); autoGrow();
+  };
+  r.onerror = (e) => {
+    const msg = { 'not-allowed': 'Mikrofon blockiert – Systemeinstellungen → Datenschutz & Sicherheit → Mikrofon → Chrome erlauben.', 'service-not-allowed': 'Die Spracherkennung des Browsers ist hier nicht verfügbar.', network: 'Die Spracherkennung des Browsers braucht Internet.', 'audio-capture': 'Kein Mikrofon gefunden.' }[e.error];
+    if (e.error !== 'no-speech' && e.error !== 'aborted') toast((msg || 'Spracheingabe: ' + esc(e.error)) + ' Tipp: brew install whisper-cpp – dann erkennt Vibeedit Sprache lokal.', { err: true, timeout: 12000 });
+  };
+  r.onend = () => { micUI(false); rec = null; if (finalText.trim()) sendChat(finalText); };
+  try { r.start(); micUI(true, '🎙️ Ich höre zu…'); } catch (e) { rec = null; toast('Spracheingabe: ' + esc(e.message), { err: true }); }
+}
 function initChat() {
   const inp = $('chatIn');
   inp.addEventListener('input', autoGrow);
   inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendChat(inp.value); } });
   $('bSend').onclick = () => sendChat(inp.value);
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) { $('bMic').title = 'Spracheingabe gibt es in Chrome und Safari'; $('bMic').onclick = () => toast('Spracheingabe klappt in Chrome oder Safari. Tipp: Auf dem Mac geht auch Diktieren (2× Fn).', { timeout: 6000 }); return; }
-  $('bMic').onclick = () => {
-    if (rec) { rec.stop(); return; }
-    rec = new SR(); rec.lang = 'de-DE'; rec.interimResults = true; rec.continuous = false;
-    let finalText = '';
-    rec.onresult = (e) => {
-      let interim = '';
-      for (let i = e.resultIndex; i < e.results.length; i++) { if (e.results[i].isFinal) finalText += e.results[i][0].transcript; else interim += e.results[i][0].transcript; }
-      $('interim').textContent = '🎙️ ' + (finalText + interim); $('interim').classList.add('on');
-      inp.value = (finalText + interim).trim(); autoGrow();
-    };
-    rec.onerror = (e) => { if (e.error === 'not-allowed') toast('Mikrofon blockiert – erlaube es in der Adressleiste (🔒) bzw. in den Systemeinstellungen.', { err: true, timeout: 8000 }); else if (e.error !== 'no-speech' && e.error !== 'aborted') toast('Spracheingabe: ' + esc(e.error), { err: true }); };
-    rec.onend = () => { $('bMic').classList.remove('rec'); $('interim').classList.remove('on'); rec = null; if (finalText.trim()) sendChat(finalText); };
-    rec.start(); $('bMic').classList.add('rec'); $('interim').textContent = '🎙️ Ich höre zu…'; $('interim').classList.add('on');
-  };
+  $('bMic').onclick = () => (rec ? rec.stop() : startMic());
   renderChat(); renderLive();
 }
 

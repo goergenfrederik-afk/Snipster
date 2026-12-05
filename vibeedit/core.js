@@ -100,6 +100,8 @@ const S = {
   listeners: [], // wartende KI-Aufrufe (wait_for_user_request)
   job: null, // laufender Auftrag für den Fortschrittskreis
   whisper: null,
+  claude: null, // Pfad zur Claude-Code-CLI (eingebaute KI)
+  auto: { running: false, session: null, proc: null },
 };
 let videoRev = 0;
 
@@ -124,7 +126,7 @@ function broadcast(event, data) {
 const publicVideo = () => S.video && { name: S.video.name, rev: S.video.rev, duration: S.video.duration, width: S.video.width, height: S.video.height, path: S.video.path };
 const agentList = () => [...S.agents.values()].filter((a) => a.name !== 'Du' && Date.now() - a.lastSeen < 45000).map((a) => ({ name: a.name, kind: a.kind, busy: !!a.busy, live: isLive(a) }));
 const isLive = (a) => S.listeners.some((l) => l.agent === a.name) || Date.now() - (a.liveAt || 0) < 15 * 60 * 1000 && !a.liveEnded;
-const liveInfo = () => ({ listening: [...new Set(S.listeners.map((l) => l.agent))], live: [...S.agents.values()].filter((a) => a.name !== 'Du' && Date.now() - a.lastSeen < 45000 && isLive(a)).map((a) => a.name), queued: S.inbox.length });
+const liveInfo = () => ({ auto: S.claude ? 'Claude' : null, autoBusy: S.auto.running, listening: [...new Set(S.listeners.map((l) => l.agent))], live: [...S.agents.values()].filter((a) => a.name !== 'Du' && Date.now() - a.lastSeen < 45000 && isLive(a)).map((a) => a.name), queued: S.inbox.length });
 function fullState() {
   return { project: S.project, rev: S.rev, video: publicVideo(), canUndo: S.undo.length > 0, canRedo: S.redo.length > 0, agents: agentList(), activity: S.activity.slice(-60), chat: S.chat.slice(-80), live: liveInfo(), job: S.job && jobOut(), whisper: !!S.whisper, ffmpeg: !!S.ffmpeg, stats: statsOut(), exportDir: EXPORT_DIR, version: VERSION, setup: { node: process.execPath, mcp: path.join(__dirname, 'mcp.js'), dir: __dirname, platform: process.platform } };
 }
@@ -196,8 +198,83 @@ function deliverInbox() {
     const l = S.listeners.shift(), msgs = S.inbox.splice(0);
     l.resolve(msgs);
   }
+  // Niemand im Live-Modus? Dann übernimmt die eingebaute KI (Claude Code im Hintergrund).
+  if (S.inbox.length && !S.listeners.length && S.claude && !S.auto.running) runAuto(S.inbox.splice(0));
   broadcast('live', liveInfo());
 }
+
+/* ───────────────────────── Eingebaute KI: Claude Code im Hintergrund ───────────────────────── */
+const AGENT_DIR = path.join(HOME, 'agent');
+function detectClaude() {
+  const h = os.homedir();
+  const cands = [process.env.CLAUDE_PATH, path.join(h, '.local/bin/claude'), path.join(h, '.claude/local/claude'), '/opt/homebrew/bin/claude', '/usr/local/bin/claude', path.join(h, '.npm-global/bin/claude'), path.join(h, '.bun/bin/claude'), path.join(h, 'Library/pnpm/claude'), 'claude'].filter(Boolean);
+  const done = (p) => { S.claude = p; broadcast('live', liveInfo()); };
+  (function next(i) {
+    if (i >= cands.length) {
+      // Letzter Versuch: über die Login-Shell suchen (PATH aus ~/.zshrc)
+      const sh = process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash';
+      return execFile(sh, ['-lic', 'command -v claude'], { timeout: 8000 }, (err, so) => { const p = String(so || '').trim().split('\n').pop(); if (!err && p && p.startsWith('/')) done(p); });
+    }
+    execFile(cands[i], ['--version'], { timeout: 8000 }, (err, so) => { if (!err && /claude/i.test(String(so))) done(cands[i]); else next(i + 1); });
+  })(0);
+}
+const AUTO_SYS = `Du bist die KI im Video-Editor Vibeedit. Der Nutzer schreibt oder spricht im Vibeedit-Fenster; seine Nachricht ist der Prompt. Bearbeite das Video ausschließlich mit den Vibeedit-Tools (mcp__vibeedit__*). Nutze NICHT wait_for_user_request und NICHT reply_to_user – deine letzte Textantwort erscheint automatisch im Chat. Bei längeren Aufträgen report_progress (Prozent). Antworte am Ende kurz auf Deutsch (1–2 Sätze) mit Zeitangabe aus den Tool-Antworten, z. B. „Fertig – Vorschau in 0,03 s aktualisiert.“ Stelle keine Rückfragen, wenn eine sinnvolle Annahme möglich ist.`;
+function runAuto(msgs, retry) {
+  const text = msgs.map((m) => m.text).join('\n');
+  S.auto.running = true;
+  for (const m of msgs) updateChat(m.id, { status: 'working', agent: 'Claude' });
+  if (!retry) startJob('Claude Code', text.slice(0, 80), true, msgs.map((m) => m.id));
+  bumpJob('Claude Code', 'Claude startet…');
+  broadcast('live', liveInfo());
+  fs.mkdirSync(AGENT_DIR, { recursive: true });
+  const cfg = path.join(AGENT_DIR, 'mcp.json');
+  fs.writeFileSync(cfg, JSON.stringify({ mcpServers: { vibeedit: { command: process.execPath, args: [path.join(__dirname, 'mcp.js')], env: { VIBEEDIT_PORT: String(PORT), VIBEEDIT_HOME: HOME } } } }));
+  const prompt = `${text}\n\n(Vibeedit: Video ${S.video ? '„' + S.video.name + '“, ' + (S.video.duration || 0).toFixed(1) + ' s' : 'noch keins geladen'}; Wiedergabe gerade bei ${S.playhead != null ? S.playhead.toFixed(2) : '0'} s)`;
+  const tools = TOOLS.map((t) => 'mcp__vibeedit__' + t.name).filter((n) => !/wait_for_user_request|reply_to_user/.test(n));
+  const args = ['-p', prompt, '--output-format', 'stream-json', '--verbose', '--strict-mcp-config', '--mcp-config', cfg, '--append-system-prompt', AUTO_SYS, ...(S.auto.session ? ['--resume', S.auto.session] : []), '--allowedTools', ...tools];
+  const t0 = performance.now();
+  const env = { ...process.env, PATH: [path.dirname(process.execPath), path.dirname(S.claude), '/opt/homebrew/bin', '/usr/local/bin', process.env.PATH || '/usr/bin:/bin'].join(':') };
+  const proc = spawn(S.claude, args, { cwd: AGENT_DIR, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  S.auto.proc = proc;
+  let out = '', err = '', result = null, isErr = false, lastText = '';
+  const kill = setTimeout(() => { try { proc.kill('SIGTERM'); } catch {} }, 15 * 60 * 1000);
+  proc.stdout.on('data', (d) => {
+    out += d; let i;
+    while ((i = out.indexOf('\n')) >= 0) {
+      const line = out.slice(0, i); out = out.slice(i + 1);
+      let ev; try { ev = JSON.parse(line); } catch { continue; }
+      if (ev.session_id) S.auto.session = ev.session_id;
+      if (ev.type === 'assistant' && ev.message && Array.isArray(ev.message.content)) {
+        for (const c of ev.message.content) {
+          if (c.type === 'text' && c.text.trim()) { lastText = c.text.trim(); bumpJob('Claude Code', lastText.split('\n')[0].slice(0, 90)); }
+          if (c.type === 'tool_use') bumpJob('Claude Code', TOOL_VERB[String(c.name).replace('mcp__vibeedit__', '')] || 'Arbeitet…');
+        }
+      }
+      if (ev.type === 'result') { result = ev.result != null ? String(ev.result) : lastText; isErr = !!ev.is_error; }
+    }
+  });
+  proc.stderr.on('data', (d) => { err += d; if (err.length > 20000) err = err.slice(-10000); });
+  const finish = (code) => {
+    clearTimeout(kill); S.auto.proc = null;
+    // Alte Sitzung nicht mehr vorhanden → einmal frisch starten
+    if (!retry && S.auto.session && result == null && /session|conversation/i.test(err) && /not found|no conversation|invalid/i.test(err)) { S.auto.session = null; return runAuto(msgs, true); }
+    const ms = performance.now() - t0;
+    let reply = result || lastText;
+    if (!reply || (code !== 0 && result == null)) {
+      const e = (err || '').trim().split('\n').slice(-3).join(' ').slice(0, 300);
+      reply = /login|log in|auth|credential|401/i.test(e) ? 'Claude Code ist nicht angemeldet. Öffne einmal das Terminal, tippe  claude  und melde dich an – danach klappt es hier automatisch.' : `Claude konnte die Anfrage nicht bearbeiten${e ? ': ' + e : '.'}`;
+      isErr = true;
+    }
+    pushChat({ role: 'ai', agent: 'Claude', text: reply, ms, error: isErr || undefined });
+    endJob(isErr ? 'Fehler' : 'Fertig');
+    for (const m of msgs) updateChat(m.id, { status: 'done' });
+    S.auto.running = false;
+    deliverInbox();
+  };
+  proc.on('error', (e) => { err += e.message; finish(1); });
+  proc.on('close', finish);
+}
+function stopAuto() { if (S.auto.proc) { try { S.auto.proc.kill('SIGTERM'); } catch {} } }
 function userMessage(text) {
   const m = pushChat({ role: 'user', text: String(text).slice(0, 4000), status: 'queued' });
   S.inbox.push(m);
@@ -826,6 +903,9 @@ function createServer(TOKEN) {
           }
           case '/api/ui/chat/clear': { S.chat = []; S.inbox = []; broadcast('chat-reset', {}); broadcast('live', liveInfo()); return json(res, 200, {}); }
           case '/api/ui/autocaptions': { const b = await readJson(req); return json(res, 200, await callTool('auto_captions', b, 'Du')); }
+          case '/api/ui/stop': { stopAuto(); return json(res, 200, {}); }
+          case '/api/ui/newchat': { stopAuto(); S.auto.session = null; S.chat = []; S.inbox = []; broadcast('chat-reset', {}); broadcast('live', liveInfo()); return json(res, 200, {}); }
+          case '/api/admin/shutdown': { json(res, 200, { ok: true }); setTimeout(() => process.exit(0), 100); return; }
           case '/api/ui/playhead': { const b = await readJson(req); S.playhead = +b.t; return json(res, 200, {}); }
           case '/api/agent/hello': { const b = await readJson(req); const a = agentEntry(b.agent); if (b.bye) a.lastSeen = 0; broadcast('agents', agentList()); broadcast('live', liveInfo()); return json(res, 200, { ok: true }); }
           case '/api/agent/tools': return json(res, 200, { tools: TOOLS, instructions: INSTRUCTIONS });
@@ -916,6 +996,21 @@ function createServer(TOKEN) {
           }
         }
       }
+      if (req.method === 'PUT' && p === '/api/ui/transcribe') {
+        // Spracheingabe lokal mit whisper.cpp (funktioniert in jedem Browser, ohne Internet)
+        if (!S.ffmpeg || !S.whisper) return json(res, 501, { error: 'whisper/ffmpeg fehlt' });
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vibeedit-mic-'));
+        try {
+          const src = path.join(tmpDir, 'in.webm'), wav = path.join(tmpDir, 'in.wav'), out = path.join(tmpDir, 'out');
+          fs.writeFileSync(src, await readBody(req, 30e6));
+          await run(S.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-i', src, '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', wav]);
+          const mfile = await whisperModel('small', () => {});
+          await run(S.whisper, ['-m', mfile, '-f', wav, '-l', 'de', '-nt', '-oj', '-of', out, '-t', String(Math.max(2, Math.min(8, os.cpus().length)))]);
+          const j = JSON.parse(fs.readFileSync(out + '.json', 'utf8'));
+          const textOut = (j.transcription || []).map((x) => String(x.text || '').trim()).filter((x) => x && !/^\[.*\]$|^\(.*\)$/.test(x)).join(' ').trim();
+          return json(res, 200, { text: textOut });
+        } catch (e) { return json(res, 500, { error: e.message }); } finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
+      }
       if (req.method === 'PUT' && p === '/api/ui/upload') {
         const name = path.basename(u.searchParams.get('name') || 'video.mp4').replace(/[^\w.\-äöüÄÖÜß ]+/g, '_');
         const file = path.join(MEDIA, Date.now() + '-' + name);
@@ -933,7 +1028,7 @@ function createServer(TOKEN) {
 
 function start() {
   const TOKEN = getToken();
-  load(); detectFfmpeg(); detectWhisper();
+  load(); detectFfmpeg(); detectWhisper(); detectClaude();
   const server = createServer(TOKEN);
   return new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -960,9 +1055,24 @@ function request(method, p, body, signal) {
     req.end();
   });
 }
-async function ping() { try { const r = await request('GET', '/api/ping'); return r.body.app === 'vibeedit' && r.body.authed; } catch { return false; } }
+async function pingInfo() { try { const r = await request('GET', '/api/ping'); return r.body.app === 'vibeedit' ? r.body : null; } catch { return null; } }
+async function ping() { const b = await pingInfo(); return !!(b && b.authed); }
+// Läuft noch eine ältere Vibeedit-Version (z. B. nach einem Update)? Dann beenden, damit die neue startet.
+async function stopOldServer() {
+  try { await request('POST', '/api/admin/shutdown', {}); } catch {}
+  for (let i = 0; i < 20; i++) { await sleep(150); if (!(await pingInfo())) return; }
+  if (process.platform !== 'win32') {
+    await new Promise((r) => execFile('lsof', ['-ti', `tcp:${PORT}`, '-sTCP:LISTEN'], (err, so) => {
+      for (const pid of String(so || '').split(/\s+/).filter(Boolean)) { try { if (+pid !== process.pid) process.kill(+pid, 'SIGTERM'); } catch {} }
+      r();
+    }));
+    for (let i = 0; i < 20; i++) { await sleep(150); if (!(await pingInfo())) return; }
+  }
+}
 async function ensureServer() {
-  if (await ping()) return true;
+  const info = await pingInfo();
+  if (info && info.authed && info.version === VERSION) return true;
+  if (info) await stopOldServer();
   // Server als eigenständigen Hintergrundprozess starten – er läuft weiter, auch wenn die KI-App geschlossen wird.
   const child = spawn(process.execPath, [path.join(__dirname, 'server.js'), '--background'], { detached: true, stdio: 'ignore', env: process.env });
   child.unref();
@@ -970,4 +1080,4 @@ async function ensureServer() {
   throw new Error(`Vibeedit konnte nicht starten: Port ${PORT} ist von einem anderen Programm belegt. Setze in der MCP-Konfiguration env VIBEEDIT_PORT auf einen freien Port (z. B. 7338).`);
 }
 
-module.exports = { start, ensureServer, ping, request, TOOLS, INSTRUCTIONS, LIVE_PROMPT, PROMPTS, URL_BASE, PORT, VERSION, openBrowser, EXPORT_DIR, groupWords, parseWhisperJson };
+module.exports = { start, ensureServer, ping, pingInfo, stopOldServer, request, TOOLS, INSTRUCTIONS, LIVE_PROMPT, PROMPTS, URL_BASE, PORT, VERSION, openBrowser, EXPORT_DIR, groupWords, parseWhisperJson };

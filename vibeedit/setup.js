@@ -41,7 +41,7 @@ if (has('claude')) {
     }
     ok('Claude Code eingetragen (für alle Projekte)');
   } catch (e) { warn('Claude Code: ' + e.message); }
-} else info('Claude Code nicht gefunden – übersprungen');
+} else warn('Claude Code nicht gefunden → damit Claude automatisch im Vibeedit-Chat antwortet:  npm i -g @anthropic-ai/claude-code  und dann einmal  claude  (anmelden)');
 
 // 3) Codex
 const codexDir = path.join(os.homedir(), '.codex'), codexCfg = path.join(codexDir, 'config.toml');
@@ -71,4 +71,4 @@ const wh = ['whisper-cli', '/opt/homebrew/bin/whisper-cli', '/usr/local/bin/whis
 if (wh) ok('whisper.cpp gefunden → Auto-Untertitel aus dem Ton (lokal)');
 else info('Auto-Untertitel (optional): brew install whisper-cpp   – das Sprachmodell lädt Vibeedit beim ersten Mal selbst');
 
-console.log(`\nFertig${DRY ? ' (Probelauf, nichts geändert)' : ''}! Öffne Vibeedit per Doppelklick auf dem Schreibtisch (oder  npm start).\nLive-Modus: in Claude Code  /mcp__vibeedit__live  – oder in der Claude-App: „Starte den Vibeedit Live-Modus“.\nDann tippst oder sprichst du deine Wünsche direkt im Vibeedit-Fenster.\n`);
+console.log(`\nFertig${DRY ? ' (Probelauf, nichts geändert)' : ''}! Öffne Vibeedit per Doppelklick auf dem Schreibtisch (oder  npm start).\nDann tippst oder sprichst du im Vibeedit-Chat – Claude Code antwortet automatisch (einmal im Terminal  claude  eingeben und anmelden).\n`);

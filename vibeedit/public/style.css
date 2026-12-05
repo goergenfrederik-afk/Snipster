@@ -233,6 +233,7 @@ details textarea { margin-top: 8px; height: 180px; }
 .chat { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 .msg { max-width: 88%; padding: 8px 12px; border-radius: 14px; font-size: 13px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; animation: tin .2s ease-out; user-select: text; }
 .msg.user { align-self: flex-end; background: var(--grad); color: #fff; border-bottom-right-radius: 4px; }
+.msg.ai.err { border-color: #ef444466; }
 .msg.ai { align-self: flex-start; background: var(--p2); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
 .msg .meta { display: flex; gap: 6px; align-items: center; margin-top: 5px; font-size: 11px; opacity: .85; flex-wrap: wrap; }
 .msg.user .meta { justify-content: flex-end; }

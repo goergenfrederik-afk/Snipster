@@ -59,15 +59,20 @@ Die genauen Befehle mit deinen Pfaden stehen im Editor unter **„KI verbinden�
 
 ## So benutzt du es
 
-### Variante A: Im Vibeedit-Fenster tippen oder sprechen (Live-Modus)
+### Variante A: Einfach die App öffnen (empfohlen, ab 2.2)
 
-1. Live-Modus einmal starten:
-   - **Claude Code:** `/mcp__vibeedit__live` eintippen
-   - **Claude-App:** im Eingabefeld ＋ → Vibeedit → „Live-Modus“, oder schreiben: *„Starte den Vibeedit Live-Modus“*
-   - **Codex:** *„Starte den Vibeedit Live-Modus“*
-2. Im Vibeedit-Fenster rechts im **💬 Chat** schreiben oder auf 🎙️ drücken und sprechen.
-3. Die KI arbeitet, der Kreis auf dem Video zeigt den Fortschritt, die Antwort steht im Chat mit Zeitangabe.
-4. Beenden: *„Stopp“* in den Chat schreiben.
+1. Doppelklick auf **Vibeedit** auf dem Schreibtisch.
+2. Rechts im **💬 Chat** tippen oder auf 🎙️ drücken und sprechen.
+3. Vibeedit startet Claude Code automatisch im Hintergrund, mit deinem Claude-Abo und ohne API-Schlüssel. Du musst Claude nicht extra öffnen. Der Kreis auf dem Video zeigt den Fortschritt, die Antwort steht im Chat mit Zeitangabe.
+4. „Stopp“ bricht ab, „Neuer Chat“ fängt ein frisches Gespräch an.
+
+Voraussetzung: Claude Code ist installiert (`npm i -g @anthropic-ai/claude-code`) und einmal angemeldet. Dafür im Terminal `claude` eintippen und dem Login folgen.
+
+**Sprechen:** Mit `brew install whisper-cpp` erkennt Vibeedit deine Sprache lokal auf dem Mac. Ohne whisper nutzt Chrome seine eigene Spracherkennung. Beim ersten Mal fragt der Mac nach dem Mikrofon. Falls du das abgelehnt hast: Systemeinstellungen → Datenschutz & Sicherheit → Mikrofon → Chrome einschalten.
+
+### Variante A2: Live-Modus über eine offene Claude-App
+
+Wenn Claude Code nicht installiert ist: in Claude Code `/mcp__vibeedit__live` eintippen, oder in der Claude-App bzw. Codex schreiben: *„Starte den Vibeedit Live-Modus“*. Dann hört die offene App auf den Vibeedit-Chat, bis du „Stopp“ schreibst.
 
 Einfache Befehle wie *„Mach Untertitel“*, *„Quality Booster an“*, *„Kino-Look“*, *„Rückgängig“* oder *„Exportieren“* funktionieren auch ohne Live-Modus sofort.
 
@@ -125,8 +130,10 @@ Claude / Codex  ──MCP (stdio)──▶  mcp.js  ──HTTP──▶  Vibeedi
 ## Probleme?
 
 - **„KI nicht verbunden“:** Claude/Codex nach `npm run setup` komplett neu starten. Im Tab „Verbinden“ siehst du den Status aller Teile.
-- **Chat-Nachricht „wartet auf KI“:** Der Live-Modus läuft nicht. Starte ihn wie oben beschrieben. Die Nachricht wird dann automatisch bearbeitet.
-- **Mikrofon geht nicht:** In Chrome oben links in der Adressleiste das Mikrofon erlauben. Alternativ die Mac-Diktierfunktion nutzen (2× Fn).
+- **Chat-Nachricht „wartet auf KI“:** Claude Code wurde nicht gefunden. Installieren und mit `claude` einmal anmelden, dann Vibeedit neu öffnen. Oder den Live-Modus (Variante A2) starten.
+- **„Claude Code ist nicht angemeldet“:** Im Terminal `claude` eintippen, anmelden, fertig.
+- **Mikrofon geht nicht:** Systemeinstellungen → Datenschutz & Sicherheit → Mikrofon → Chrome einschalten. Außerdem in Chrome links in der Adressleiste das Mikrofon erlauben. Am zuverlässigsten mit `brew install whisper-cpp`.
+- **Neue Funktionen fehlen nach dem Update:** Vibeedit ersetzt eine alte, noch laufende Version jetzt automatisch. Falls nicht: Mac neu starten.
 - **Desktop-Programm fehlt:** `npm run desktop` im Vibeedit-Ordner.
 - **Video spielt nicht:** Der Browser kennt das Format nicht. Als MP4 (H.264) exportieren, z. B. mit QuickTime.
 - **Export nur als WebM:** `brew install ffmpeg`, dann den Editor neu starten.
