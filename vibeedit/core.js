@@ -619,7 +619,7 @@ async function geminiRun(t) {
 /* ───────── Automatische Video-Analyse beim Laden ───────── */
 const ANALYSIS_DIR = path.join(HOME, 'analysis');
 function videoKey() {
-  try { const st = fs.statSync(S.video.path); return crypto.createHash('sha1').update(`${S.video.path}|${st.size}|${st.mtimeMs}`).digest('hex').slice(0, 16); } catch { return null; }
+  try { const st = fs.statSync(S.video.path); return crypto.createHash('sha1').update(`v2|${S.video.path}|${st.size}|${st.mtimeMs}`).digest('hex').slice(0, 16); } catch { return null; }
 }
 function wantAnalysis() {
   if (!S.video || !S.video.duration) return;
