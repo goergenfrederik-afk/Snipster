@@ -58,6 +58,8 @@ GLOBAL (set_globals): filter {brightness,contrast,saturate (1=normal), blur(px),
 
 const INSTRUCTIONS = `Vibeedit ist ein lokaler Video-Editor mit Live-Vorschau im Browser. Du bearbeitest das Video des Nutzers über diese Tools; jede Änderung erscheint sofort in der Vorschau.
 
+GANZES VIDEO: Aufträge gelten IMMER für das ganze Video (0 s bis Ende), nicht nur für die Stelle, an der die Wiedergabe gerade steht – außer der Nutzer nennt ausdrücklich eine Stelle oder Zeit („hier“, „jetzt“, „an dieser Stelle“, „ab Sekunde 10“). Sieh dir dafür Frames über die GESAMTE Länge an (get_frames ohne start/end, count 12–16) und setze Ebenen über alle passenden Szenen; bei wiederkehrenden Objekten/Personen in jeder Szene, in der sie vorkommen.
+
 ABLAUF:
 1. vibeedit_status aufrufen. Ist kein Video geladen: open_video mit dem Dateipfad (oder den Nutzer bitten, das Video in die Vorschau zu ziehen).
 2. get_frames, um das Video zu SEHEN, bevor du Objekte markierst. Für Tracking genug Frames im relevanten Zeitraum anfordern (ca. alle 0,5 s).
@@ -322,7 +324,7 @@ function runAuto(msgs) {
   startJob('Claude Code', text.slice(0, 80), true, msgs.map((m) => m.id));
   bumpJob('Claude Code', A.proc ? 'Claude denkt…' : 'Claude startet…');
   broadcast('live', liveInfo());
-  const prompt = `${text}\n\n(Vibeedit: Video ${S.video ? '„' + S.video.name + '“, ' + (S.video.duration || 0).toFixed(1) + ' s' : 'noch keins geladen'}; Wiedergabe gerade bei ${S.playhead != null ? S.playhead.toFixed(2) : '0'} s)`;
+  const prompt = `${text}\n\n(Vibeedit: ${S.video ? 'Video „' + S.video.name + '“, Länge ' + (S.video.duration || 0).toFixed(1) + ' s. Bearbeite das GANZE Video (0–' + (S.video.duration || 0).toFixed(1) + ' s), außer ich nenne eine Stelle. Nur bei „hier/jetzt/an dieser Stelle“ gilt die Wiedergabeposition ' + (S.playhead != null ? S.playhead.toFixed(2) : '0') + ' s.' : 'noch kein Video geladen.'})`;
   const t = { msgs, prompt, t0: performance.now(), first: 0, tools: 0, lastText: '' };
   t.kill = setTimeout(() => { t.stopped = true; stopAuto(); }, 15 * 60 * 1000);
   A.turn = t;
@@ -901,7 +903,7 @@ async function waitForUser(agentName, args, res) {
   }
   startJob(a.name, textAll.slice(0, 80), true, msgs.map((m) => m.id));
   broadcast('live', liveInfo());
-  return { content: [text(`🗣️ Neue Anfrage aus dem Vibeedit-Chat (Video: ${S.video ? S.video.name : 'keins geladen'}, Wiedergabe bei ${S.playhead != null ? S.playhead.toFixed(2) + ' s' : '?'}):\n„${textAll}“\n\nBearbeite sie jetzt mit den Vibeedit-Tools. Bei längeren Aufträgen report_progress (Prozent). Zum Schluss reply_to_user (kurz, mit Zeitangabe) und danach sofort wieder wait_for_user_request.`)] };
+  return { content: [text(`🗣️ Neue Anfrage aus dem Vibeedit-Chat (Video: ${S.video ? S.video.name + ', ' + (S.video.duration || 0).toFixed(1) + ' s – gilt fürs GANZE Video, außer eine Stelle wird genannt' : 'keins geladen'}; Wiedergabe bei ${S.playhead != null ? S.playhead.toFixed(2) + ' s' : '?'} nur für „hier/jetzt“):\n„${textAll}“\n\nBearbeite sie jetzt mit den Vibeedit-Tools. Bei längeren Aufträgen report_progress (Prozent). Zum Schluss reply_to_user (kurz, mit Zeitangabe) und danach sofort wieder wait_for_user_request.`)] };
 }
 
 /* ───────────────────────── HTTP ───────────────────────── */

@@ -103,7 +103,8 @@ Im Tab **„✦ Effekte“** fügt ein Klick auf eine Karte den Effekt an der ak
 | ⌘E | Exportieren |
 | ⌫ | Ausgewählte Ebene löschen |
 | Esc | Auswahl aufheben |
-| M | Sprechen starten / beenden (nach einer kurzen Pause wird automatisch gesendet) |
+| M | Aufnahme starten, nochmal M = beenden (oder M gedrückt halten und loslassen). Der Text landet im Eingabefeld. |
+| Enter | Text aus dem Eingabefeld abschicken |
 
 ---
 
