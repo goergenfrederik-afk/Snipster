@@ -82,11 +82,18 @@ function connect() {
   on('live', (l) => { st.live = l; renderLive(); renderConnect(); });
   on('job', (j) => { st.job = j; jobChanged(); });
   on('whisper', () => { st.whisper = true; renderConnect(); });
+  on('update', (u) => {
+    if (u.status === 'installing') toast(`⬇️ Update auf Version ${u.version} wird installiert…`);
+    else if (u.status === 'restarting') toast(`✅ Update ${u.version} installiert – Vibeedit startet neu…`);
+    else if (u.status === 'error') toast('Update fehlgeschlagen: ' + esc(u.error || ''), { err: true });
+  });
   es.onopen = () => document.body.classList.remove('offline');
   es.onerror = () => document.body.classList.add('offline');
 }
 
 function applyState(d) {
+  // Nach einem automatischen Update läuft eine neue Server-Version → Seite neu laden, damit alles zusammenpasst
+  if (st.version && d.version && d.version !== st.version) { location.reload(); return; }
   Object.assign(st, { video: d.video, canUndo: d.canUndo, canRedo: d.canRedo, agents: d.agents, activity: d.activity || [], ffmpeg: d.ffmpeg, stats: d.stats || {}, setup: d.setup, exportDir: d.exportDir, chat: d.chat || [], live: d.live || st.live, version: d.version, job: d.job && d.job.status === 'running' ? d.job : null, whisper: d.whisper });
   if (!st.video || st.video.rev !== st.loadedRev) loadVideo();
   setProject(d.project, d.rev);

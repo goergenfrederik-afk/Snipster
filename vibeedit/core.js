@@ -435,7 +435,7 @@ async function geminiPickModels(key) {
     // Kurzer Test, ob der Schlüssel wirklich antworten darf
     try { await gemFetch(`${GEM_API}/models/${flash}:generateContent`, { contents: [{ role: 'user', parts: [{ text: 'Antworte nur mit OK' }] }] }); }
     catch (e) { throw new Error(e.status === 429 ? 'Schlüssel ok, aber das Gratis-Kontingent ist gerade aufgebraucht – später nochmal versuchen.' : 'Test-Anfrage fehlgeschlagen: ' + e.message); }
-    settings.geminiModel = flash; settings.geminiLite = lite; settings.geminiAuth = auth; saveSettings();
+    settings.geminiModel = flash; settings.geminiLite = lite; settings.geminiAuth = auth; delete settings.gemNoThink; saveSettings();
     return flash;
   } finally { geminiKey.override = null; geminiKey.authMode = null; }
 }
@@ -474,10 +474,39 @@ function gemTools() {
 }
 function gemFixArgs(name, args) {
   const a = { ...(args || {}) }, keys = gemTools().jsonArgs[name];
-  if (keys) for (const k of keys) if (typeof a[k] === 'string') { try { a[k] = JSON.parse(a[k]); } catch {} }
+  const tryJson = (v) => { if (typeof v !== 'string') return v; const x = v.trim(); if (!/^[[{]/.test(x)) return v; try { return JSON.parse(x); } catch { try { return JSON.parse(x.replace(/,\s*([}\]])/g, '$1')); } catch { return v; } } };
+  if (keys) for (const k of keys) a[k] = tryJson(a[k]);
+  // Listen, deren Einträge als JSON-Text kommen (z. B. Objekte in Arrays)
+  for (const k of Object.keys(a)) if (Array.isArray(a[k])) a[k] = a[k].map(tryJson);
   return a;
 }
-const GEM_SYS = () => AUTO_SYS.replace(/mcp__vibeedit__\*/g, 'Vibeedit-Funktionen') + '\n\nHINWEIS: Parameter wie layer, patch, filter, enhance übergibst du als JSON-Text.';
+// Rezeptbuch mit fertigen Beispiel-Aufrufen: damit kann auch Gemini jede Funktion sicher bedienen
+const GEM_COOKBOOK = `
+SO RUFST DU DIE FUNKTIONEN AUF – Parameter layer, patch, filter, enhance, trim usw. sind JSON-Text. Beispiele (Zeiten/Positionen natürlich ans Video anpassen):
+• „Mach den Teppich blau“ → watch_video → get_frames {"times":[…]} → add_layer {"layer":"{\"type\":\"highlight\",\"name\":\"Teppich blau\",\"start\":0,\"end\":12.5,\"mode\":\"tint\",\"color\":\"#1e5bff\",\"alpha\":0.85,\"shape\":\"poly\",\"objects\":[{\"label\":\"Teppich\",\"track\":[{\"t\":0,\"pts\":[[0.05,0.62],[0.95,0.6],[1,0.98],[0,0.99]]},{\"t\":12.5,\"pts\":[[0.04,0.63],[0.96,0.61],[1,0.98],[0,0.99]]}]}]}"}
+• „Flasche rot“ → highlight mode tint, color "#ff2020", shape "ellipse", objects:[{track:[{t,x,y,w,h},…]}] mit Keyframes alle 0,25–0,5 s, wo die Flasche sichtbar ist.
+• „Gesicht verpixeln“ → {"type":"blur","mode":"pixelate","amount":0.03,"start":…,"end":…,"objects":[{"track":[{"t":0,"x":0.5,"y":0.3,"w":0.18,"h":0.24},…]}]}
+• Titel → {"type":"text","text":"MEIN TRIP","x":0.5,"y":0.2,"size":0.08,"color":"#ffffff","font":"impact","stroke":true,"anim":"pop","out":"fade","start":0,"end":3}
+• Untertitel → auto_captions {} (optional {"style":"tiktok"}); einzelne Wörter → caption_words.
+• Emoji → {"type":"sticker","emoji":"🔥","x":0.8,"y":0.2,"size":0.12,"anim":"pop","loop":"float","start":2,"end":5}
+• Bauchbinde → {"type":"lowerthird","title":"Max Muster","subtitle":"Koch","start":1,"end":5}
+• Effekt → {"type":"effect","kind":"flash","start":4.9,"end":5.2} · Kino-Look → {"type":"effect","kind":"letterbox","amount":0.12,"start":0,"end":<Ende>} plus set_globals {"filter":"{\"contrast\":1.1,\"saturate\":0.9}"}
+• Zoom auf etwas → {"type":"zoom","start":3,"end":6,"fade":0.5,"track":[{"t":3,"x":0.6,"y":0.4,"scale":1.6}]}
+• Schwarz-weiß / heller / Farben → set_globals {"filter":"{\"grayscale\":1}"} bzw. {"filter":"{\"brightness\":1.15}"}
+• Qualität besser → set_globals {"enhance":"{\"enabled\":true,\"strength\":0.6,\"denoise\":true}"}
+• Kürzen/Schneiden → set_globals {"trim":"{\"start\":2,\"end\":15}"} · Tempo → set_globals {"speed":1.5}
+• Etwas ändern/löschen → get_project (IDs ansehen) → update_layer {"id":"…","patch":"{\"color\":\"#00c853\"}"} / remove_layer {"id":"…"} · Rückgängig → undo
+• Exportieren → export_video {} und mit export_status nachsehen.
+POSITIONEN: Wenn du Objekte intern als Box [ymin,xmin,ymax,xmax] von 0–1000 erkennst, rechne um: x=(xmin+xmax)/2000, y=(ymin+ymax)/2000, w=(xmax-xmin)/1000, h=(ymax-ymin)/1000.
+Mehrere unabhängige Aufrufe darfst du gleichzeitig machen (z. B. mehrere add_layer). Rufe nach jeder Änderung NICHT erneut watch_video auf – die Bögen kennst du schon.
+Bevor du fertig bist: get_frames {"times":[…],"rendered":true} an 2–3 Stellen und prüfen, ob es wirklich gut aussieht.`;
+const GEM_SYS = () => AUTO_SYS.replace(/mcp__vibeedit__\*/g, 'Vibeedit-Funktionen') + '\n' + GEM_COOKBOOK;
+// Schlau: Gemini darf nachdenken (genauer); Schnell: kein Nachdenken (sofort)
+function gemGenConfig() {
+  const g = { temperature: 0.4 };
+  if (!settings.gemNoThink) g.thinkingConfig = aiMode() === 'fast' ? { thinkingBudget: /lite/.test(settings.geminiLite || '') ? 0 : 512 } : { thinkingBudget: -1 };
+  return g;
+}
 async function geminiRun(t) {
   const A = S.auto, key = geminiKey();
   if (!key) return finishTurn('Für Gemini fehlt noch der kostenlose Schlüssel – im Chat oben auf „Gemini“ klicken und ihn einfügen.', true);
@@ -496,9 +525,10 @@ async function geminiRun(t) {
       if (t.stopped) return finishTurn('Abgebrochen.', false);
       let r;
       for (let attempt = 0; ; attempt++) {
-        try { r = await gemFetch(`${GEM_API}/models/${model}:generateContent`, { systemInstruction: { parts: [{ text: GEM_SYS() }] }, contents: G.contents, tools, generationConfig: { temperature: 0.4 } }, t.abort.signal); break; }
+        try { r = await gemFetch(`${GEM_API}/models/${model}:generateContent`, { systemInstruction: { parts: [{ text: GEM_SYS() }] }, contents: G.contents, tools, generationConfig: gemGenConfig() }, t.abort.signal); break; }
         catch (e) {
           if (e.name === 'AbortError' || t.stopped) return finishTurn('Abgebrochen.', false);
+          if (e.status === 400 && /thinking/i.test(e.message) && !settings.gemNoThink) { settings.gemNoThink = true; saveSettings(); continue; }
           const retry = e.status === 429 || e.status === 500 || e.status === 503;
           const wait = Math.min(30, +(((e.body && e.body.error && e.body.error.details) || []).map((d) => d.retryDelay).find(Boolean) || '').replace('s', '') || (attempt + 1) * 5);
           if (retry && attempt < 2 && wait <= 30) { bumpJob(JOB(), `Gemini-Gratis-Limit – warte ${Math.round(wait)} s…`); await sleep(wait * 1000); continue; }
@@ -1359,6 +1389,7 @@ function createServer(TOKEN) {
             try { const model = await geminiPickModels(key); saveGeminiKey(key); setProvider('gemini'); return json(res, 200, { ok: true, model }); }
             catch (e) { return json(res, 400, { error: e.message }); }
           }
+          case '/api/ui/update-check': { const v = updater ? await updater.check(true) : null; return json(res, 200, { version: VERSION, update: v, state: S.update || null }); }
           case '/api/ui/stop': { stopAuto(); return json(res, 200, {}); }
           case '/api/ui/newchat': { stopAuto(); S.auto.session = null; S.auto.knows = null; S.gem = null; setTimeout(warmAuto, 800); S.chat = []; S.inbox = []; broadcast('chat-reset', {}); broadcast('live', liveInfo()); return json(res, 200, {}); }
           case '/api/admin/agent-reload': { S.auto.noToken = false; stopAuto(); setTimeout(warmAuto, 800); return json(res, 200, { ok: true }); }
@@ -1504,9 +1535,24 @@ function start() {
     server.listen(PORT, HOST, () => {
       // zusätzlich IPv6-Loopback, damit „localhost“ in jedem Browser funktioniert
       const v6 = createServer(TOKEN); v6.on('error', () => {}); v6.listen(PORT, '::1');
+      startUpdates();
       resolve(server);
     });
   });
+}
+
+/* ───────────────────────── Automatische Updates ───────────────────────── */
+let updater = null;
+function startUpdates() {
+  try {
+    updater = require('./updater').startAutoUpdate({
+      version: VERSION,
+      enabled: () => settings.autoUpdate !== false,
+      isBusy: () => !!(S.auto.turn || S.analyzing || [...S.jobs.values()].some((j) => j.status === 'running')),
+      log, logFile: path.join(HOME, 'server.log'),
+      onState: (u) => { S.update = u; broadcast('update', u); if (u.status === 'restarting') activity({ agent: 'Vibeedit', kind: 'update', title: `Update auf ${u.version} installiert`, status: 'done' }); },
+    });
+  } catch (e) { log('Auto-Update nicht verfügbar: ' + e.message); }
 }
 
 /* ───────────────────────── Client (für MCP-Prozesse) ───────────────────────── */

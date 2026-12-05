@@ -123,6 +123,11 @@ Im Tab **„✦ Effekte“** fügt ein Klick auf eine Karte den Effekt an der ak
 
 ---
 
+## Automatische Updates
+
+Ab Version 2.6 aktualisiert sich Vibeedit selbst: Beim Start und danach alle 3 Stunden schaut es nach, ob es eine neue Version gibt. Wenn ja, lädt es sie herunter, prüft sie und startet neu. Das passiert nur, wenn gerade keine KI-Antwort und kein Export läuft. Das Fenster lädt danach von allein neu. Die vorige Version liegt zur Sicherheit in `~/.vibeedit/previous-version`.
+Abschalten: in `~/.vibeedit/settings.json` den Eintrag `"autoUpdate": false` setzen.
+
 ## Wie es funktioniert
 
 ```
