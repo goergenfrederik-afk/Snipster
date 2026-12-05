@@ -958,55 +958,91 @@ async function sendChat(text) {
   await api('/api/ui/chat', { text, playhead: video.currentTime }); // Status kommt per Live-Event
 }
 let rec = null;
-const micUI = (on, txt) => { $('bMic').classList.toggle('rec', on); $('interim').textContent = txt || ''; $('interim').classList.toggle('on', !!txt); };
+const micUI = (on, txt) => { $('bMic').classList.toggle('rec', on); if (!on) $('bMic').style.setProperty('--lvl', 0); $('interim').textContent = txt || ''; $('interim').classList.toggle('on', !!txt); };
+// Lautstärke messen: zeigt am Mikro-Knopf, dass Vibeedit dich hört, und erkennt das Ende des Satzes
+function voiceMeter(stream, { onSilence, onNothing }) {
+  let ac; try { ac = new AudioContext(); } catch { return () => {}; }
+  const an = ac.createAnalyser(); an.fftSize = 1024; ac.createMediaStreamSource(stream).connect(an);
+  const data = new Float32Array(an.fftSize), t0 = performance.now();
+  let floor = 0.004, spoke = false, lastLoud = t0, stopped = false, timer = 0;
+  const tick = () => {
+    if (stopped) return;
+    an.getFloatTimeDomainData(data); let sum = 0; for (const v of data) sum += v * v;
+    const rms = Math.sqrt(sum / data.length), now = performance.now();
+    if (now - t0 < 350) floor = Math.max(floor, rms); // Grundrauschen der ersten 0,35 s
+    else if (!spoke) floor = floor * 0.98 + Math.min(rms, floor * 1.5) * 0.02;
+    const thr = Math.max(floor * 2.6, 0.012);
+    if (rms > thr) { lastLoud = now; spoke = true; }
+    $('bMic').style.setProperty('--lvl', Math.min(1, rms / (thr * 3)).toFixed(2));
+    if (spoke && now - lastLoud > 1400) { stop(); return onSilence(); }
+    if (!spoke && now - t0 > 8000) { stop(); return onNothing(); }
+    if (now - t0 > 60000) { stop(); return onSilence(); }
+    timer = setTimeout(tick, 60);
+  };
+  const stop = () => { if (stopped) return; stopped = true; clearTimeout(timer); ac.close().catch(() => {}); };
+  ac.resume().catch(() => {}); tick();
+  return stop;
+}
 async function startMic() {
+  if (rec) return;
+  rec = { stop: () => {} }; // Doppelklick-Schutz
+  micUI(true, '🎙️ Mikrofon wird gestartet…');
   // 1) Mikrofon-Erlaubnis holen (zeigt die Abfrage von Browser/macOS)
   let stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
   catch (e) {
-    micUI(false);
-    return toast(e.name === 'NotAllowedError' ? 'Mikrofon ist blockiert. Erlaube es: Systemeinstellungen → Datenschutz & Sicherheit → Mikrofon → Google Chrome einschalten, dann Vibeedit neu öffnen.' : 'Kein Mikrofon gefunden: ' + esc(e.message), { err: true, timeout: 12000 });
+    rec = null; micUI(false);
+    return toast(e.name === 'NotAllowedError' || e.name === 'SecurityError' ? 'Mikrofon ist blockiert. Erlaube es: Systemeinstellungen → Datenschutz & Sicherheit → Mikrofon → Google Chrome einschalten. Außerdem links in der Adressleiste (Schloss-Symbol) Mikrofon „Zulassen“. Dann Vibeedit neu öffnen.' : 'Kein Mikrofon gefunden: ' + esc(e.message), { err: true, timeout: 14000 });
   }
-  // 2) Lokal mit whisper.cpp (kein Internet nötig), sonst Spracherkennung des Browsers
-  if (st.whisper && window.MediaRecorder) {
-    const mr = new MediaRecorder(stream), chunks = [];
+  const endStream = () => stream.getTracks().forEach((t) => t.stop());
+  // 2) Lokal mit whisper.cpp (kein Internet nötig, sehr genau)
+  if (st.whisper && st.ffmpeg && window.MediaRecorder) {
+    const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find((m) => MediaRecorder.isTypeSupported(m));
+    const mr = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined), chunks = [];
+    let nothing = false;
+    const stopMeter = voiceMeter(stream, { onSilence: () => mr.state !== 'inactive' && mr.stop(), onNothing: () => { nothing = true; if (mr.state !== 'inactive') mr.stop(); } });
     rec = { stop: () => mr.state !== 'inactive' && mr.stop() };
     mr.ondataavailable = (e) => e.data.size && chunks.push(e.data);
     mr.onstop = async () => {
-      stream.getTracks().forEach((t) => t.stop()); rec = null;
-      micUI(false, '🎙️ Wird erkannt…');
+      stopMeter(); endStream(); rec = null;
+      if (nothing) { micUI(false); return toast('Ich habe nichts gehört. Ist das richtige Mikrofon gewählt? (Systemeinstellungen → Ton → Eingabe)', { timeout: 8000 }); }
+      micUI(false, '⏳ Wird erkannt…');
+      const t0 = performance.now();
       try {
-        const r = await fetch('/api/ui/transcribe', { method: 'PUT', headers: { 'x-vibeedit-token': TOKEN }, body: new Blob(chunks) }).then((x) => x.json());
+        const r = await fetch('/api/ui/transcribe', { method: 'PUT', headers: { 'x-vibeedit-token': TOKEN }, body: new Blob(chunks, { type: mr.mimeType }) }).then((x) => x.json());
         micUI(false);
-        if (r.text) sendChat(r.text); else toast(r.error ? 'Spracherkennung: ' + esc(r.error) : 'Ich habe nichts verstanden – nochmal?', { err: !!r.error });
-      } catch (e) { micUI(false); toast('Spracherkennung fehlgeschlagen.', { err: true }); }
+        if (r.text) { toast(`🎙️ Erkannt in ${((performance.now() - t0) / 1000).toFixed(1)} s`, { timeout: 2500 }); sendChat(r.text); }
+        else toast(r.error ? 'Spracherkennung: ' + esc(r.error) : 'Ich habe nichts verstanden – nochmal?', { err: !!r.error, timeout: 8000 });
+      } catch (e) { micUI(false); toast('Spracherkennung fehlgeschlagen: ' + esc(e.message), { err: true }); }
     };
-    mr.start(); micUI(true, '🎙️ Ich höre zu… (nochmal klicken = fertig)');
-    // automatisch stoppen, wenn 1,5 s Stille
-    try {
-      const ac = new AudioContext(), an = ac.createAnalyser(), data = new Uint8Array(an.fftSize); ac.createMediaStreamSource(stream).connect(an);
-      let lastLoud = performance.now(), spoke = false; const t0 = performance.now();
-      const chk = () => { if (mr.state === 'inactive') { ac.close(); return; } an.getByteTimeDomainData(data); let m = 0; for (const v of data) m = Math.max(m, Math.abs(v - 128)); if (m > 10) { lastLoud = performance.now(); spoke = true; } if ((spoke && performance.now() - lastLoud > 1500) || performance.now() - t0 > 30000) mr.stop(); else setTimeout(chk, 100); };
-      chk();
-    } catch {}
+    mr.start(250); micUI(true, '🎙️ Ich höre zu… sprich einfach (Pause = fertig)');
     return;
   }
-  stream.getTracks().forEach((t) => t.stop());
+  // 3) Sonst die Spracherkennung des Browsers (Chrome: braucht Internet)
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) return toast('Spracheingabe: Installiere einmal  brew install whisper-cpp  (läuft lokal), oder nutze die Mac-Diktierfunktion (2× Fn).', { err: true, timeout: 10000 });
-  const r = new SR(); rec = r; r.lang = 'de-DE'; r.interimResults = true; r.continuous = false;
-  let finalText = '';
+  if (!SR) { endStream(); rec = null; micUI(false); return toast('Dieser Browser kann keine Sprache erkennen. Installiere einmal  brew install whisper-cpp  (läuft lokal), oder nutze die Mac-Diktierfunktion (2× Fn).', { err: true, timeout: 12000 }); }
+  const r = new SR(); r.lang = 'de-DE'; r.interimResults = true; r.continuous = true;
+  let finalText = '', interim = '', errShown = false;
+  const stopMeter = voiceMeter(stream, { onSilence: () => r.stop(), onNothing: () => r.stop() });
+  rec = { stop: () => r.stop() };
   r.onresult = (e) => {
-    let interim = '';
-    for (let i = e.resultIndex; i < e.results.length; i++) { if (e.results[i].isFinal) finalText += e.results[i][0].transcript; else interim += e.results[i][0].transcript; }
-    micUI(true, '🎙️ ' + (finalText + interim)); $('chatIn').value = (finalText + interim).trim(); autoGrow();
+    interim = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) { if (e.results[i].isFinal) finalText += e.results[i][0].transcript + ' '; else interim += e.results[i][0].transcript; }
+    const all = (finalText + interim).trim();
+    micUI(true, '🎙️ ' + all); $('chatIn').value = all; autoGrow();
   };
   r.onerror = (e) => {
-    const msg = { 'not-allowed': 'Mikrofon blockiert – Systemeinstellungen → Datenschutz & Sicherheit → Mikrofon → Chrome erlauben.', 'service-not-allowed': 'Die Spracherkennung des Browsers ist hier nicht verfügbar.', network: 'Die Spracherkennung des Browsers braucht Internet.', 'audio-capture': 'Kein Mikrofon gefunden.' }[e.error];
-    if (e.error !== 'no-speech' && e.error !== 'aborted') toast((msg || 'Spracheingabe: ' + esc(e.error)) + ' Tipp: brew install whisper-cpp – dann erkennt Vibeedit Sprache lokal.', { err: true, timeout: 12000 });
+    if (e.error === 'no-speech' || e.error === 'aborted' || errShown) return; errShown = true;
+    const msg = { 'not-allowed': 'Mikrofon blockiert – Systemeinstellungen → Datenschutz & Sicherheit → Mikrofon → Chrome erlauben.', 'service-not-allowed': 'Die Spracherkennung dieses Browsers ist hier nicht verfügbar (am besten Google Chrome nutzen).', network: 'Die Spracherkennung von Chrome braucht Internet.', 'audio-capture': 'Kein Mikrofon gefunden.', 'language-not-supported': 'Deutsch wird von der Spracherkennung nicht unterstützt.' }[e.error];
+    toast((msg || 'Spracheingabe: ' + esc(e.error)) + ' Tipp: brew install whisper-cpp – dann erkennt Vibeedit Sprache lokal und offline.', { err: true, timeout: 14000 });
   };
-  r.onend = () => { micUI(false); rec = null; if (finalText.trim()) sendChat(finalText); };
-  try { r.start(); micUI(true, '🎙️ Ich höre zu…'); } catch (e) { rec = null; toast('Spracheingabe: ' + esc(e.message), { err: true }); }
+  r.onend = () => {
+    stopMeter(); endStream(); micUI(false); rec = null;
+    const text = (finalText + interim).trim();
+    if (text) sendChat(text); else if (!errShown) toast('Ich habe nichts verstanden – nochmal?', { timeout: 5000 });
+  };
+  try { r.start(); micUI(true, '🎙️ Ich höre zu… sprich einfach (Pause = fertig)'); }
+  catch (e) { stopMeter(); endStream(); rec = null; micUI(false); toast('Spracheingabe: ' + esc(e.message), { err: true }); }
 }
 function initChat() {
   const inp = $('chatIn');
@@ -1098,6 +1134,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'Home') $('bStart').click();
   else if ((e.key === 'Backspace' || e.key === 'Delete') && st.selected) removeLayer(st.selected);
   else if (e.key === 'Escape') select(null);
+  else if (!mod && e.key.toLowerCase() === 'm') { e.preventDefault(); rec ? rec.stop() : startMic(); }
 });
 document.addEventListener('focusout', () => setTimeout(() => { if (st.inspDirty && !$('inspector').contains(document.activeElement)) renderInspector(); }, 0));
 let rz; window.addEventListener('resize', () => { renderTimeline(); clearTimeout(rz); rz = setTimeout(makeFilmstrip, 250); });

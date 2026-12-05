@@ -12,7 +12,7 @@ const send = (msg) => process.stdout.write(JSON.stringify(msg) + '\n');
 const friendly = (info) => {
   const n = String((info && info.name) || '').toLowerCase();
   if (n.includes('claude-code') || n.includes('claude code')) return 'Claude Code';
-  if (n.includes('claude')) return 'Claude';
+  if (n.includes('claude') || n.includes('local-agent')) return 'Claude';
   if (n.includes('codex')) return 'Codex';
   if (n.includes('chatgpt') || n.includes('openai')) return 'ChatGPT';
   return (info && info.name) || 'KI';

@@ -219,7 +219,7 @@ function detectClaude() {
   })(0);
 }
 const AUTO_SYS = `Du bist die KI im Video-Editor Vibeedit. Der Nutzer schreibt oder spricht im Vibeedit-Fenster; jede Nachricht kommt von dort. Begrüßungen, Smalltalk und Fragen beantwortest du sofort und kurz, OHNE Tools. Für Änderungen am Video nutzt du ausschließlich die Vibeedit-Tools (mcp__vibeedit__*) – möglichst wenige, gezielte Aufrufe; get_frames nur, wenn du das Bild wirklich sehen musst. Nutze NICHT wait_for_user_request und NICHT reply_to_user – deine Textantwort erscheint automatisch im Chat. Bei längeren Aufträgen report_progress (Prozent). Antworte immer kurz auf Deutsch (1–2 Sätze); nach Änderungen mit Zeitangabe aus den Tool-Antworten, z. B. „Fertig – Vorschau in 0,03 s aktualisiert.“ Stelle keine Rückfragen, wenn eine sinnvolle Annahme möglich ist.\n\n` + INSTRUCTIONS;
-const log = (m) => console.log('[vibeedit] ' + m);
+const log = (m) => console.log(`[vibeedit ${new Date().toLocaleString('de-DE')}] ` + m);
 const TOKEN_FILE = path.join(HOME, 'claude-token');
 const AUTH_HELP = 'Claude Code ist auf diesem Mac nicht (mehr) angemeldet. Einmalig im Terminal eingeben:  cd ~/Vibeedit && npm run login  – danach antwortet Claude hier wieder automatisch.';
 const isAuthErr = (t) => /authenticat|oauth|401|log ?in|credential|api key|invalid.*token/i.test(String(t || ''));
@@ -315,6 +315,9 @@ function runAuto(msgs) {
   const text = msgs.map((m) => m.text).join('\n');
   const A = S.auto;
   A.running = true;
+  // Nach 3 h Pause neu anfangen: sonst wird der Verlauf immer länger und Claude langsamer
+  if (A.session && A.lastTurn && Date.now() - A.lastTurn > 3 * 3600e3) { A.session = null; if (A.proc) { try { A.proc.kill('SIGTERM'); } catch {} } }
+  A.lastTurn = Date.now();
   for (const m of msgs) updateChat(m.id, { status: 'working', agent: 'Claude' });
   startJob('Claude Code', text.slice(0, 80), true, msgs.map((m) => m.id));
   bumpJob('Claude Code', A.proc ? 'Claude denkt…' : 'Claude startet…');
@@ -337,11 +340,30 @@ function userMessage(text) {
 
 /* ───────────────────────── Auto-Untertitel (whisper.cpp, lokal) ───────────────────────── */
 const MODELS = path.join(HOME, 'models');
+// Spracheingabe: Wortschatz-Hinweis für whisper + bekannte Halluzinationen bei Stille herausfiltern
+const MIC_PROMPT = 'Videoschnitt mit Vibeedit: Untertitel, Effekt, Zoom, Quality Booster, Export, Titel, Sticker, Bauchbinde, Konfetti, Kino-Look, Schnitt, rückgängig.';
+const HALLU = /untertitel(ung)? im auftrag d|untertitelung (des|der) (zdf|ard|wdr|swr|br|ndr)|untertitel von stephanie|amara\.org|vielen dank für(s|'s| das) zu(sehen|schauen)|danke fürs zuschauen|^copyright|^(swr|wdr|ard|zdf) \d{4}|^\.+$|^\*.*\*$|^musik$/i;
+function cleanMicText(parts) {
+  // Teile behalten ihre führenden Leerzeichen (whisper trennt manchmal mitten im Wort: „ unge“ + „sund“)
+  return parts.filter((x) => { const t = String(x || '').trim(); return t && !/^\[.*\]$|^\(.*\)$/.test(t) && !HALLU.test(t) && t !== MIC_PROMPT; }).join('').replace(/\s+/g, ' ').trim();
+}
+// Für die Spracheingabe: „small“ wenn schon da (genauer), sonst „base“ (schnell geladen)
+let micDl = null;
+async function micModel() {
+  const small = path.join(MODELS, 'ggml-small.bin');
+  if (fs.existsSync(small) && fs.statSync(small).size > 1e6) return small;
+  return whisperModel('base', () => {});
+}
+// Sprachmodelle im Hintergrund vorladen, damit das erste Sprechen nicht minutenlang hängt
+function prefetchModels() {
+  if (micDl || !S.whisper) return;
+  micDl = whisperModel('base', () => {}).then(() => whisperModel('small', () => {})).then(() => log('Sprachmodelle bereit')).catch((e) => { micDl = null; log('Sprachmodell-Download: ' + e.message); });
+}
 function detectWhisper() {
   const cands = [process.env.WHISPER_PATH, 'whisper-cli', '/opt/homebrew/bin/whisper-cli', '/usr/local/bin/whisper-cli', 'whisper-cpp', '/opt/homebrew/bin/whisper-cpp', '/usr/local/bin/whisper-cpp'].filter(Boolean);
   (function next(i) {
     if (i >= cands.length) return;
-    execFile(cands[i], ['--help'], { timeout: 5000 }, (err, so, se) => { if (/usage|whisper/i.test(String(so) + String(se))) { S.whisper = cands[i]; broadcast('whisper', true); } else next(i + 1); });
+    execFile(cands[i], ['--help'], { timeout: 5000 }, (err, so, se) => { if (/usage|whisper/i.test(String(so) + String(se))) { S.whisper = cands[i]; broadcast('whisper', true); setTimeout(prefetchModels, 3000); } else next(i + 1); });
   })(0);
 }
 function download(url, file, onProgress, redirects = 0) {
@@ -359,11 +381,15 @@ function download(url, file, onProgress, redirects = 0) {
     }).on('error', reject);
   });
 }
+const modelDl = new Map(); // laufende Downloads teilen (nie zweimal dieselbe Datei gleichzeitig schreiben)
 async function whisperModel(name, onProgress) {
   fs.mkdirSync(MODELS, { recursive: true });
   const file = path.join(MODELS, `ggml-${name}.bin`);
   if (fs.existsSync(file) && fs.statSync(file).size > 1e6) return file;
-  await download(`https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-${name}.bin`, file, onProgress);
+  let dl = modelDl.get(name);
+  if (!dl) { dl = { subs: new Set(), p: null }; dl.p = download(`https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-${name}.bin`, file, (f) => dl.subs.forEach((fn) => fn(f))).finally(() => modelDl.delete(name)); modelDl.set(name, dl); }
+  dl.subs.add(onProgress);
+  try { await dl.p; } finally { dl.subs.delete(onProgress); }
   return file;
 }
 const run = (cmd, args, opts = {}) => new Promise((resolve, reject) => {
@@ -1058,10 +1084,12 @@ function createServer(TOKEN) {
           const src = path.join(tmpDir, 'in.webm'), wav = path.join(tmpDir, 'in.wav'), out = path.join(tmpDir, 'out');
           fs.writeFileSync(src, await readBody(req, 30e6));
           await run(S.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-i', src, '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', wav]);
-          const mfile = await whisperModel('small', () => {});
-          await run(S.whisper, ['-m', mfile, '-f', wav, '-l', 'de', '-nt', '-oj', '-of', out, '-t', String(Math.max(2, Math.min(8, os.cpus().length)))]);
+          const mfile = await micModel();
+          const t0 = performance.now();
+          await run(S.whisper, ['-m', mfile, '-f', wav, '-l', 'de', '-nt', '-oj', '-of', out, '-t', String(Math.max(2, Math.min(8, os.cpus().length))), '--prompt', MIC_PROMPT]);
           const j = JSON.parse(fs.readFileSync(out + '.json', 'utf8'));
-          const textOut = (j.transcription || []).map((x) => String(x.text || '').trim()).filter((x) => x && !/^\[.*\]$|^\(.*\)$/.test(x)).join(' ').trim();
+          const textOut = cleanMicText((j.transcription || []).map((x) => String(x.text || '')));
+          log(`Sprache erkannt in ${((performance.now() - t0) / 1000).toFixed(1)} s (${path.basename(mfile)}): ${textOut.slice(0, 80)}`);
           return json(res, 200, { text: textOut });
         } catch (e) { return json(res, 500, { error: e.message }); } finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
       }
@@ -1130,9 +1158,17 @@ async function ensureServer() {
   if (info && info.authed && info.version === VERSION) return true;
   if (info) await stopOldServer();
   // Server als eigenständigen Hintergrundprozess starten – er läuft weiter, auch wenn die KI-App geschlossen wird.
-  const child = spawn(process.execPath, [path.join(__dirname, 'server.js'), '--background'], { detached: true, stdio: 'ignore', env: process.env });
-  child.unref();
-  for (let i = 0; i < 40; i++) { await sleep(150); if (await ping()) return true; }
+  // Ausgaben ins Protokoll ~/.vibeedit/server.log (bei über 5 MB neu beginnen)
+  let fd = 'ignore';
+  try {
+    fs.mkdirSync(HOME, { recursive: true });
+    const lf = path.join(HOME, 'server.log');
+    try { if (fs.statSync(lf).size > 5e6) fs.renameSync(lf, lf + '.old'); } catch {}
+    fd = fs.openSync(lf, 'a');
+  } catch {}
+  const child = spawn(process.execPath, [path.join(__dirname, 'server.js'), '--background'], { detached: true, stdio: ['ignore', fd, fd], env: process.env });
+  child.unref(); if (typeof fd === 'number') fs.closeSync(fd);
+  for (let i = 0; i < 80; i++) { await sleep(150); if (await ping()) return true; }
   throw new Error(`Vibeedit konnte nicht starten: Port ${PORT} ist von einem anderen Programm belegt. Setze in der MCP-Konfiguration env VIBEEDIT_PORT auf einen freien Port (z. B. 7338).`);
 }
 

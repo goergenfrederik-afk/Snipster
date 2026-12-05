@@ -103,6 +103,7 @@ Im Tab **„✦ Effekte“** fügt ein Klick auf eine Karte den Effekt an der ak
 | ⌘E | Exportieren |
 | ⌫ | Ausgewählte Ebene löschen |
 | Esc | Auswahl aufheben |
+| M | Sprechen starten / beenden (nach einer kurzen Pause wird automatisch gesendet) |
 
 ---
 
