@@ -65,7 +65,7 @@ Die genauen Befehle mit deinen Pfaden stehen im Editor unter **„KI verbinden�
 2. Rechts im **💬 Chat** tippen oder auf 🎙️ drücken und sprechen.
 3. Vibeedit startet Claude Code automatisch im Hintergrund, mit deinem Claude-Abo und ohne API-Schlüssel. Du musst Claude nicht extra öffnen. Der Kreis auf dem Video zeigt den Fortschritt, die Antwort steht im Chat mit Zeitangabe.
 4. „Stopp“ bricht ab, „Neuer Chat“ fängt ein frisches Gespräch an.
-5. **🧠 Schlau / ⚡ Schnell** oben im Chat: *Schlau* nutzt das stärkste Claude-Modell und denkt gründlich nach. Das ist am besten zum Erkennen und Markieren von Dingen im Video. *Schnell* reicht für Text, Looks und Export.
+5. Vibeedit arbeitet immer im **Schlau-Modus**: stärkstes Modell, denkt gründlich nach – am besten zum Erkennen und Markieren von Dingen im Video.
 
 Sobald du ein Video öffnest, **schaut Claude es sich automatisch an** (ca. 30–60 s, im Kreis auf dem Video zu sehen) und merkt sich alle Szenen und Elemente mit Farbe und Position. Die Analyse wird pro Video gespeichert. Danach setzt er Wünsche wie *„Mach den Teppich blau“* sofort um, und zwar als echtes Umfärben, bei dem die Struktur des Teppichs erhalten bleibt.
 

@@ -38,8 +38,9 @@ TYPEN:
     anim (rein): "pop"|"fade"|"slide"|"bounce"|"zoom"|"blur"|"spin"|"typewriter"|"glitch"|"wave"|"none", out (raus): "fade"|"pop"|"slide"|"zoom"|"blur"|null, track?:[{t,x,y}]}
 - captions: Untertitel, aktuelles Wort hervorgehoben. {segments:[{start,end,text, words?:[{start,end}] (Zeit je Wort, optional)}], style:"tiktok"|"box"|"karaoke"|"pop"|"minimal"|"neon", y:0.74, size:0.052, color, highlightColor:"#ffd400", uppercase:true, font}
     Wort-Markierungen im text: *wort* = hervorheben, _wort_ = unterstreichen, ~wort~ = durchstreichen, [#ff0000]wort = eigene Farbe. Für einzelne Wörter am besten das Tool caption_words nutzen.
-- highlight: Objekte farbig markieren ODER umfärben. {color:"#ff2d2d", alpha:0.45, shape:"box"|"ellipse"|"outline"|"brackets"|"poly", mode?:"tint", feather?:0.006, objects:[{label?, track:[{t,x,y,w,h}] ODER bei shape "poly": track:[{t, pts:[[x,y],[x,y],…]}]}]}
+- highlight: Objekte farbig markieren ODER umfärben. {color:"#ff2d2d", alpha:0.45, shape:"box"|"ellipse"|"outline"|"ring"|"brackets"|"poly", mode?:"tint", feather?:0.006, objects:[{label? (nur wenn der Nutzer eine Beschriftung will – sonst weglassen), track:[{t,x,y,w,h}] ODER bei shape "poly": track:[{t, pts:[[x,y],[x,y],…]}]}]}
     mode:"tint" = echt UMFÄRBEN („mach den Teppich blau“, „Flasche rot“): Farbe wird übernommen, Struktur/Helligkeit des Videos bleibt – sieht aus wie wirklich eingefärbt (alpha 0.85).
+    shape:"ring" = leuchtender Kreis UM das Objekt („Kreis um den Ball“), width = Linienstärke (0.005).
     shape:"poly" = genauer Umriss als Polygon (6–16 Punkte, normalisiert) – ideal für Flächen wie Teppich, Boden, Wand, Kleidung. Gleiche Punktzahl in allen Keyframes, dann wird weich interpoliert.
 - spotlight: alles abdunkeln außer Objekten. {dim:0.6, shape:"ellipse"|"box", objects:[{track:[{t,x,y,w,h}]}]}
 - blur: Bereiche verpixeln/weichzeichnen (Gesichter, Kennzeichen). {mode:"pixelate"|"blur", amount:0.03, objects:[{track:[{t,x,y,w,h}]}]}
@@ -229,7 +230,7 @@ SO ARBEITEST DU BEI JEDEM AUFTRAG, DER DAS BILD BETRIFFT (Objekte/Personen marki
 1. watch_video aufrufen (ganzes Video, ohne start/end) – einmal pro Video reicht, solange es sich nicht ändert. Damit siehst du ALLE Szenen mit 2 Bildern/s.
 2. Gehe ALLE Kontaktbögen durch und finde JEDE Stelle, an der das gesuchte Objekt vorkommt – auch kleine, im Hintergrund, teilweise verdeckt, in der Hand, nur kurz. Behaupte nie, etwas sei nicht im Video, bevor du alle Bögen geprüft hast. Ist das Wort mehrdeutig (z. B. „Flasche“ = jede Flasche, Dose, Becher?), nimm die naheliegendste Deutung und markiere alle Treffer.
 3. Für jede Szene mit Treffer: get_frames mit times alle 0,25–0,5 s im Zeitraum dieser Szene (width 640) und schätze Mitte x,y und Größe w,h präzise. Ein Objekt pro Szene/Auftritt (Track endet, wo das Objekt verschwindet oder ein Schnitt kommt).
-4. Ebene setzen. „X rot/blau/… machen oder färben“ = highlight mit mode "tint", color (z. B. "#1e5bff" für blau), shape "poly" mit dem Umriss des Objekts (bei kleinen, runden Dingen auch "ellipse"). Großflächiges wie Teppich/Boden/Wand IMMER als "poly" entlang der sichtbaren Kanten. Nur „markieren“ = halbtransparente Box/Ellipse; „umranden“ = shape "outline". Lieber sichtbar und ungefähr richtig als gar nicht – wenn der Nutzer etwas färben will, färbe es.
+4. Ebene setzen. „X rot/blau/… machen oder färben“ = highlight mit mode "tint", color (z. B. "#1e5bff" für blau), shape "poly" mit dem Umriss des Objekts (bei kleinen, runden Dingen auch "ellipse"). Großflächiges wie Teppich/Boden/Wand IMMER als "poly" entlang der sichtbaren Kanten. Nur „markieren“ = halbtransparente Box/Ellipse; „umranden“ = shape "outline"; „Kreis um X“/„einkreisen“ = shape "ring" (w/h = Größe des Objekts, der Ring wird automatisch etwas größer). Schnelle Objekte (Ball, Auto, Sportler, Richtungswechsel): Keyframes alle 0,1–0,15 s, besonders an Umkehrpunkten (Aufprall, höchster Punkt). Lieber sichtbar und ungefähr richtig als gar nicht – wenn der Nutzer etwas färben will, färbe es.
 5. Kontrolle: get_frames rendered:true an 3–4 Zeitpunkten aus verschiedenen Szenen; sitzt etwas daneben, mit update_layer korrigieren.
 Aufträge gelten fürs GANZE Video, außer der Nutzer nennt eine Stelle („hier“, „jetzt“, „ab Sekunde 10“).
 
@@ -240,7 +241,7 @@ const AUTH_HELP = 'Claude Code ist auf diesem Mac nicht (mehr) angemeldet. Einma
 const isAuthErr = (t) => /authenticat|oauth|401|log ?in|credential|api key|invalid.*token/i.test(String(t || ''));
 const SETTINGS_FILE = path.join(HOME, 'settings.json');
 const settings = (() => { try { return JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch { return {}; } })();
-const aiMode = () => (settings.aiMode === 'fast' ? 'fast' : 'smart');
+const aiMode = () => 'smart'; // immer Schlau-Modus (stärkstes Modell)
 // Schlau = stärkstes Modell mit mehr Nachdenken; Schnell = flinkes Modell
 const autoModel = () => process.env.VIBEEDIT_MODEL || (aiMode() === 'fast' ? 'sonnet' : 'opus');
 const autoEffort = () => process.env.VIBEEDIT_EFFORT || (aiMode() === 'fast' ? 'low' : 'medium');
@@ -640,14 +641,14 @@ async function watchVideo(args = {}) {
     // Szenenwechsel parallel erkennen (showinfo schreibt nach stderr)
     const cuts = [];
     const scenesDone = new Promise((resolve) => {
-      const p = spawn(S.ffmpeg, ['-hide_banner', '-ss', s0.toFixed(3), '-t', span.toFixed(3), '-i', v.path, '-an', '-vf', "scale=160:-2,select='gt(scene\\,0.3)',showinfo", '-f', 'null', '-']);
+      const p = spawn(S.ffmpeg, ['-hide_banner', '-ss', s0.toFixed(3), '-t', span.toFixed(3), '-i', v.path, '-an', '-vf', "scale=160:-2,select='gt(scene\\,0.14)',showinfo", '-f', 'null', '-']);
       let buf = ''; p.stderr.on('data', (dd) => { buf += dd; });
       p.on('close', () => { let m; const re = /pts_time:([0-9.]+)/g; while ((m = re.exec(buf))) cuts.push(+m[1] + s0); resolve(); }); p.on('error', resolve);
     });
     let labeled = !!label;
     try { await run(S.ffmpeg, mk(labeled)); } catch (e) { if (!labeled) throw e; labeled = false; await run(S.ffmpeg, mk(false)); }
     await scenesDone;
-    const uniq = [...new Set(cuts.map((c) => +c.toFixed(2)))].sort((a, b) => a - b).filter((c, i, a) => c > s0 + 0.2 && c < e0 - 0.2 && (i === 0 || c - a[i - 1] > 0.3));
+    const uniq = [...new Set(cuts.map((c) => +c.toFixed(2)))].sort((a, b) => a - b).filter((c, i, a) => c > s0 + 0.2 && c < e0 - 0.2 && (i === 0 || c - a[i - 1] > 0.8));
     const bounds = [s0, ...uniq, e0];
     const sceneList = bounds.slice(0, -1).map((b, i) => `Szene ${i + 1}: ${b.toFixed(2)}–${bounds[i + 1].toFixed(2)} s`);
     const files = fs.readdirSync(tmp).filter((f) => f.endsWith('.jpg')).sort();
@@ -774,15 +775,22 @@ async function autoCaptions(opts, progress) {
 /* ───────────────────────── Browser-Kommandos ───────────────────────── */
 function pickClient() {
   const list = [...S.clients.values()];
-  return list.filter((c) => c.hasVideo).pop() || list.pop();
+  const rev = S.video && S.video.rev;
+  return list.filter((c) => c.hasVideo === rev).pop() || list.filter((c) => c.hasVideo).pop() || list.pop();
 }
-function sendCmd(type, args = {}, timeout = 30000) {
+// Befehl an die Vorschau; schließt sich das Fenster mittendrin, übernimmt ein anderes offenes Fenster
+function sendCmd(type, args = {}, timeout = 30000, tries = 0) {
   const c = pickClient();
   if (!c) return Promise.reject(new Error('Die Vorschau ist nicht geöffnet.'));
   const id = M.uid('c');
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => { S.pending.delete(id); reject(new Error('Die Vorschau hat nicht rechtzeitig geantwortet.')); }, timeout);
-    S.pending.set(id, { resolve: (d) => { clearTimeout(timer); resolve(d); }, reject: (e) => { clearTimeout(timer); reject(e); } });
+    S.pending.set(id, {
+      client: c,
+      resolve: (d) => { clearTimeout(timer); resolve(d); },
+      reject: (e) => { clearTimeout(timer); reject(e); },
+      gone: () => { clearTimeout(timer); S.pending.delete(id); if (tries < 2 && S.clients.size) sendCmd(type, args, timeout, tries + 1).then(resolve, reject); else reject(new Error('Die Vorschau wurde geschlossen.')); },
+    });
     c.res.write(`event: cmd\ndata: ${JSON.stringify({ id, type, args })}\n\n`);
   });
 }
@@ -876,7 +884,8 @@ async function startExport(opts, agent) {
   S.jobs.set(job.id, job);
   job.act = activity({ agent: agent || 'Du', kind: 'export', title: 'Export läuft', detail: path.basename(job.out), status: 'running', progress: 0 });
   if (useFf) {
-    const args = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-',
+    // Rohbilder (RGBA) statt JPEG: spart das Kodieren im Browser und das Dekodieren in ffmpeg
+    const args = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${cSize.w}x${cSize.h}`, '-framerate', String(fps), '-i', '-',
       '-ss', String(ts), '-t', String(srcDur), '-i', S.video.path, '-map', '0:v', '-map', '1:a?',
       '-vf', `${postChain(p, outSize.w, outSize.h)},format=yuv420p`, ...encoderArgs(outSize.w, outSize.h, fps, p.enhance.enabled),
       '-c:a', 'aac', '-b:a', '192k', ...(p.speed !== 1 ? ['-filter:a', atempo(p.speed)] : []), '-shortest', '-movflags', '+faststart', job.out];
@@ -938,31 +947,34 @@ function startDecoder(job, ts, srcDur, rate, p, cSize) {
   const { w: W, h: Hh } = cSize;
   job.q = []; job.decDone = false; job.srcWaiters = [];
   job.dec = spawn(S.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-ss', String(ts), '-t', String(srcDur), '-i', S.video.path, '-an',
-    '-vf', `fps=${rate},${preChain(p, W, Hh)}`, '-q:v', '3', '-f', 'image2pipe', '-c:v', 'mjpeg', '-'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    '-vf', `fps=${rate},${preChain(p, W, Hh)},format=rgba`, '-f', 'rawvideo', '-pix_fmt', 'rgba', '-'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  // Speicher begrenzen: Puffer richten sich nach der Bildgröße (Rohbilder sind groß)
+  const FB = W * Hh * 4; job.FB = FB;
+  job.maxQ = Math.max(12, Math.floor(160e6 / FB)); job.maxReady = Math.max(24, Math.floor(320e6 / FB));
   job.dec.on('error', (e) => failJob(job, 'ffmpeg-Decoder: ' + e.message));
-  let acc = Buffer.alloc(0);
+  let parts = [], have = 0;
   const wake = () => { const w = job.srcWaiters; job.srcWaiters = []; w.forEach((f) => f()); };
   job.decN = 0; job.ready = new Map(); job.nextOut = 0;
   job.dec.stdout.on('data', (chunk) => {
-    acc = acc.length ? Buffer.concat([acc, chunk]) : chunk;
-    for (;;) {
-      const end = jpegEnd(acc);
-      if (end === -2) { acc = Buffer.alloc(0); break; }
-      if (end < 0) break;
-      const i = job.decN++, buf = Buffer.from(acc.subarray(0, end)); acc = acc.subarray(end);
+    parts.push(chunk); have += chunk.length;
+    while (have >= FB) {
+      const all = parts.length === 1 ? parts[0] : Buffer.concat(parts, have);
+      const i = job.decN++, buf = all.subarray(0, FB);
+      const rest = all.subarray(FB); parts = rest.length ? [rest] : []; have = rest.length;
       // Frames ohne Effekte gehen direkt zum Encoder – der Browser bekommt nur, was er bemalen muss
       if (job.plan && job.plan[i] === '0') job.ready.set(i, buf); else job.q.push({ i, buf });
     }
     flushOut(job);
-    if (job.q.length > 48 || job.ready.size > 240) job.dec.stdout.pause();
+    if (job.q.length > job.maxQ || job.ready.size > job.maxReady) job.dec.stdout.pause();
     wake();
   });
+  if (process.env.VIBEEDIT_DEBUG === '2') { const iv = setInterval(() => { log(`dec ${job.decN} out ${job.nextOut} ready ${job.ready.size} q ${job.q.length} paused ${job.dec.stdout.isPaused()} flushing ${!!job.flushing}`); if (job.status !== 'running') clearInterval(iv); }, 500); }
   job.dec.on('close', () => { job.decDone = true; job.tDec = performance.now() - job.started; wake(); });
 }
 async function nextSourceFrames(job, n) {
   while (!job.q.length && !job.decDone && job.status === 'running') await new Promise((r) => job.srcWaiters.push(r));
   const out = job.q.splice(0, n);
-  if (job.q.length < 16 && job.ready.size < 120 && job.dec) job.dec.stdout.resume();
+  if (job.q.length < job.maxQ / 2 && job.ready.size < job.maxReady / 2 && job.dec) job.dec.stdout.resume();
   return out;
 }
 // Fertige Frames in der richtigen Reihenfolge an den Encoder geben
@@ -980,7 +992,7 @@ async function flushOut(job) {
   } finally { job.flushing = false; }
   job.progress = Math.min(1, job.nextOut / job.frames);
   if (job.nextOut - (job.lastAct || 0) >= 30 || job.nextOut >= job.frames) { job.lastAct = job.nextOut; activity({ id: job.act.id, progress: job.progress, detail: `${job.nextOut}/${job.frames} Frames · ${fmtMs(performance.now() - job.started)}` }); }
-  if (job.dec && job.ready.size < 120 && job.q.length < 16) job.dec.stdout.resume();
+  if (job.dec && job.ready.size < job.maxReady / 2 && job.q.length < job.maxQ / 2) job.dec.stdout.resume();
   const w = job.flushWaiters || []; job.flushWaiters = []; w.forEach((f) => f());
 }
 
@@ -998,7 +1010,7 @@ async function finishFfmpeg(job) {
   job.proc.stdin.end();
   const code = await job.exit;
   if (code !== 0) return failJob(job, 'ffmpeg-Fehler: ' + job.err.slice(-300));
-  if (process.env.VIBEEDIT_DEBUG) log(`Export: Decoder ${Math.round(job.tDec)} ms, Browser ${Math.round(job.tBrowser)} ms, gesamt ${Math.round(performance.now() - job.started)} ms`);
+  if (process.env.VIBEEDIT_DEBUG) log(`Export: Plan da nach ${Math.round(job.tPlan || 0)} ms, Decoder ${Math.round(job.tDec)} ms, Browser ${Math.round(job.tBrowser)} ms, gesamt ${Math.round(performance.now() - job.started)} ms`);
   doneJob(job);
 }
 function doneJob(job) {
@@ -1359,7 +1371,7 @@ function createServer(TOKEN) {
         S.clients.set(id, client); warmAuto();
         res.write(`retry: 1000\nevent: state\ndata: ${JSON.stringify(fullState())}\n\n`);
         const ka = setInterval(() => res.write(': ka\n\n'), 15000);
-        req.on('close', () => { clearInterval(ka); if (S.clients.get(id) === client) S.clients.delete(id); });
+        req.on('close', () => { clearInterval(ka); if (S.clients.get(id) === client) S.clients.delete(id); for (const pd of [...S.pending.values()]) if (pd.client === client && pd.gone) pd.gone(); });
         return;
       }
       if (p === '/media/current' && S.video) return serveRange(req, res, S.video.path);
@@ -1436,7 +1448,7 @@ function createServer(TOKEN) {
           case '/api/ui/export/plan': {
             const job = S.jobs.get(u.searchParams.get('id'));
             if (!job || job.status !== 'running') return json(res, 410, { error: 'Export nicht aktiv' });
-            job.plan = String(await readBody(req));
+            job.plan = String(await readBody(req)); job.tPlan = performance.now() - job.started;
             // Schon dekodierte Frames ohne Effekte direkt durchreichen
             job.q = job.q.filter((f) => { if (job.plan[f.i] === '0') { job.ready.set(f.i, f.buf); return false; } return true; });
             flushOut(job);
@@ -1446,14 +1458,14 @@ function createServer(TOKEN) {
             const job = S.jobs.get(u.searchParams.get('id'));
             const buf = await readBody(req, 2e9);
             if (!job || job.status !== 'running' || !job.proc) return json(res, 410, { error: 'Export nicht aktiv' });
-            for (let o = 0; o + 8 <= buf.length;) { const i = buf.readUInt32LE(o), n = buf.readUInt32LE(o + 4); job.ready.set(i, buf.subarray(o + 8, o + 8 + n)); o += 8 + n; }
+            for (let o = 0; o + 8 <= buf.length;) { const i = buf.readUInt32LE(o), n = buf.readUInt32LE(o + 4); if (n === job.FB) job.ready.set(i, buf.subarray(o + 8, o + 8 + n)); o += 8 + n; }
             await flushOut(job);
             return json(res, 200, { ok: true });
           }
           case '/api/ui/export/src': {
             const job = S.jobs.get(u.searchParams.get('id'));
             if (!job || job.status !== 'running' || !job.dec) return json(res, 410, { error: 'Export nicht aktiv' });
-            const fr = await nextSourceFrames(job, M.clamp(+u.searchParams.get('n') || 1, 1, 32));
+            const fr = await nextSourceFrames(job, M.clamp(+u.searchParams.get('n') || 1, 1, Math.max(2, Math.floor(64e6 / job.FB))));
             if (!fr.length) { res.writeHead(204); return res.end(); }
             const parts = []; for (const f of fr) { const h = Buffer.alloc(8); h.writeUInt32LE(f.i, 0); h.writeUInt32LE(f.buf.length, 4); parts.push(h, f.buf); }
             const body = Buffer.concat(parts);

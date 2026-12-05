@@ -10,7 +10,8 @@
   const fontOf = (L) => FONTS[L.font] || FONT;
   const rnd = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
   const isDoc = typeof document !== 'undefined';
-  const mkCanvas = (w, h) => { if (!isDoc) return null; const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+  // Im Browser-Fenster ein <canvas>, in einem Worker (paralleler Export) ein OffscreenCanvas
+  const mkCanvas = (w, h) => { if (isDoc) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; } return typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h) : null; };
   const scratch = {};
   function snap(c, key = 'a') {
     const src = c.canvas, w = src.width, h = src.height;
@@ -243,13 +244,19 @@
         c.filter = 'none';
         if (!tint && shape === 'poly') { c.globalAlpha = 0.95; c.strokeStyle = col; c.lineWidth = Math.max(2, H * 0.003); c.stroke(); }
         c.restore();
-        if (pts && o.label) { const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]); labelAbove(c, o.label, ((Math.min(...xs) + Math.max(...xs)) / 2) * W, Math.min(...ys) * H, H); }
+        if (pts && o.label && !tint && L.labels !== false) { const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]); labelAbove(c, o.label, ((Math.min(...xs) + Math.max(...xs)) / 2) * W, Math.min(...ys) * H, H); }
         continue;
       }
       const s = sampleTrack(o.track, t, ['x', 'y', 'w', 'h']); if (!s) continue;
       const w = Math.max(0.005, num(s.w, 0.06)) * W, h = Math.max(0.005, num(s.h, 0.06)) * H, x = s.x * W - w / 2, y = s.y * H - h / 2;
       c.save(); c.fillStyle = col; c.strokeStyle = col; c.lineWidth = Math.max(2, H * 0.003);
       if (shape === 'ellipse') { c.beginPath(); c.ellipse(s.x * W, s.y * H, w / 2, h / 2, 0, 0, 7); }
+      else if (shape === 'ring' || shape === 'circle') {
+        // Kreis/Ring UM das Objekt (etwas größer als das Objekt, leuchtender Rand)
+        c.beginPath(); c.ellipse(s.x * W, s.y * H, w * 0.62, h * 0.62, 0, 0, 7);
+        c.lineWidth = Math.max(3, H * num(L.width, 0.005)); c.shadowColor = col; c.shadowBlur = 12; c.stroke(); c.restore();
+        if (L.labels !== false) labelAbove(c, o.label, s.x * W, s.y * H - h * 0.62, H); continue;
+      }
       else if (shape === 'brackets') {
         const k = Math.min(w, h) * 0.28; c.lineWidth = Math.max(3, H * 0.004); c.lineCap = 'round'; c.beginPath();
         for (const [px, py, dx, dy] of [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]]) { c.moveTo(px + dx * k, py); c.lineTo(px, py); c.lineTo(px, py + dy * k); }
@@ -258,7 +265,7 @@
       if (shape !== 'outline') { const base = c.globalAlpha; c.globalAlpha = base * alpha; c.fill(); c.globalAlpha = base * 0.95; c.stroke(); }
       else { c.lineWidth = Math.max(3, H * 0.004); c.shadowColor = col; c.shadowBlur = 10; c.stroke(); }
       c.restore();
-      labelAbove(c, o.label, s.x * W, y, H);
+      if (L.labels !== false) labelAbove(c, o.label, s.x * W, y, H);
     }
   }
   function labelAbove(c, label, x, y, H) {
@@ -281,7 +288,7 @@
     c.fillStyle = `rgba(0,0,0,${dim})`; c.fill('evenodd'); c.restore();
   }
 
-  const tmp = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+  const tmp = mkCanvas(1, 1);
   function drawBlur(c, L, t, W, H, src, project) {
     if (!src || !tmp) return;
     const sw = src.videoWidth || src.width, sh = src.videoHeight || src.height;
@@ -439,14 +446,14 @@
   /* ───── Effekte ───── */
   const noiseTiles = [];
   function noiseTile(i) {
-    if (!noiseTiles.length && isDoc) for (let k = 0; k < 4; k++) {
+    if (!noiseTiles.length && mkCanvas(1, 1)) for (let k = 0; k < 4; k++) {
       const nc = mkCanvas(256, 256), x = nc.getContext('2d'), img = x.createImageData(256, 256);
       for (let p = 0; p < img.data.length; p += 4) { const v = Math.random() * 255; img.data[p] = img.data[p + 1] = img.data[p + 2] = v; img.data[p + 3] = 255; }
       x.putImageData(img, 0, 0); noiseTiles.push(nc);
     }
     return noiseTiles[i % 4];
   }
-  const LOOKS = { bw: 'grayscale(1) contrast(1.12)', noir: 'grayscale(1) contrast(1.55) brightness(0.9)', sepia: 'sepia(0.85) contrast(1.05)', warm: 'sepia(0.25) saturate(1.25) hue-rotate(-8deg)', cool: 'hue-rotate(12deg) saturate(0.9) brightness(1.04)', vivid: 'saturate(1.6) contrast(1.1)', fade: 'contrast(0.85) brightness(1.08) saturate(0.8)', teal: 'hue-rotate(-12deg) saturate(1.3) contrast(1.15)' };
+  const LOOKS = { bw: 'grayscale(1) contrast(1.12)', noir: 'grayscale(1) contrast(1.55) brightness(0.9)', sepia: 'sepia(0.85) contrast(1.05)', warm: 'sepia(0.25) saturate(1.25) hue-rotate(-8deg)', cool: 'hue-rotate(12deg) saturate(0.9) brightness(1.04)', vivid: 'saturate(1.6) contrast(1.1)', fade: 'contrast(0.85) brightness(1.08) saturate(0.8)', teal: 'saturate(1.15) contrast(1.15)' };
   function effectFilter(project, t, W) {
     const p = [];
     for (const L of project.layers) {
@@ -460,6 +467,8 @@
   function drawEffect(c, L, t, W, H) {
     const k = num(L.intensity, 0.6), u = t - L.start, len = Math.max(0.05, L.end - L.start), fr = Math.floor(t * 24), m = Math.min(W, H);
     switch (L.kind) {
+      // Teal & Orange: Schatten blaugrün, Hauttöne/Lichter warm (Filter allein kann das nicht)
+      case 'grade': { if (L.look !== 'teal') break; c.globalCompositeOperation = 'soft-light'; c.globalAlpha *= 0.55 * Math.min(1, k + 0.3); c.fillStyle = '#00808a'; c.fillRect(0, 0, W, H); break; }
       case 'flash': { const p = clamp(u / Math.min(len, 0.6), 0, 1); c.globalAlpha *= k * Math.pow(1 - p, 2) * 1.4; c.fillStyle = L.color || '#fff'; c.fillRect(0, 0, W, H); break; }
       case 'fadeblack': { const p = clamp(u / len, 0, 1), dir = L.dir || 'dip'; const a = dir === 'in' ? 1 - p : dir === 'out' ? p : 1 - Math.abs(2 * p - 1); c.globalAlpha *= clamp(a, 0, 1); c.fillStyle = L.color || '#000'; c.fillRect(0, 0, W, H); break; }
       case 'letterbox': { const h = num(L.amount, 0.12) * H * ease(clamp(u / 0.5, 0, 1)) * ease(clamp((L.end - t) / 0.5, 0, 1)); c.fillStyle = '#000'; c.fillRect(0, 0, W, h); c.fillRect(0, H - h, W, h); break; }
@@ -578,7 +587,7 @@
 
   // Muss dieses Bild überhaupt bemalt werden? (sonst geht es im Export direkt durch ffmpeg)
   function needsRender(project, t) {
-    if (filterString(project.filter) || (project.filter && project.filter.vignette > 0)) return true;
+    const fs = filterString(project.filter); if ((fs && fs !== 'none') || (project.filter && project.filter.vignette > 0)) return true;
     return project.layers.some((L) => L.visible !== false && t >= L.start - 0.05 && t <= L.end + 0.05);
   }
   self.VERender = { renderFrame, sampleTrack, filterString, LOOKS, needsRender };

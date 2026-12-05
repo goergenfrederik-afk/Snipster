@@ -333,7 +333,7 @@ function renderInspector() {
       box.append(el('div', { class: 'btnrow' }, el('button', { onclick: () => { const t = video.currentTime; L.segments = [...(L.segments || []), { start: +t.toFixed(2), end: +Math.min(dur(), t + 2).toFixed(2), text: 'Neuer Untertitel' }]; commit('Untertitel hinzugefügt'); } }, '＋ Untertitel hier'), el('button', { onclick: () => runAutoCaptions() }, '🎙️ Aus Ton erzeugen')));
       break;
     case 'highlight':
-      sec('Stil'); box.append(color(L, 'color', 'Farbe', '#ff2d2d', c), slider(L, 'alpha', 0, 1, 0.05, 'Deckkraft', c), seg(L, 'shape', 'Form', [['box', 'Box'], ['ellipse', 'Oval'], ['outline', 'Rahmen'], ['brackets', 'Ecken']], c, 'box'));
+      sec('Stil'); box.append(color(L, 'color', 'Farbe', '#ff2d2d', c), slider(L, 'alpha', 0, 1, 0.05, 'Deckkraft', c), seg(L, 'shape', 'Form', [['box', 'Box'], ['ellipse', 'Oval'], ['outline', 'Rahmen'], ['ring', 'Kreis'], ['brackets', 'Ecken']], c, 'box'));
       break;
     case 'spotlight':
       sec('Stil'); box.append(slider(L, 'dim', 0, 0.95, 0.05, 'Abdunkeln', c), seg(L, 'shape', 'Form', [['ellipse', 'Oval'], ['box', 'Box']], c, 'ellipse'));
@@ -677,7 +677,6 @@ async function runExport({ id, mode, fps, frames, start, speed, width, height })
     // OffscreenCanvas: JPEG-Kodierung wartet nicht auf freie Zeit im Haupt-Thread
     const oc = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(W, Hh) : Object.assign(document.createElement('canvas'), { width: W, height: Hh });
     const o = oc.getContext('2d');
-    const toJpeg = () => (oc.convertToBlob ? oc.convertToBlob({ type: 'image/jpeg', quality: 0.88 }) : new Promise((r) => oc.toBlob(r, 'image/jpeg', 0.88)));
     st.exporting = true;
     try {
     // ffmpeg liefert die Originalframes; bemalt werden nur Bilder mit Effekten, der Rest geht direkt durch (schnell)
@@ -685,28 +684,52 @@ async function runExport({ id, mode, fps, frames, start, speed, width, height })
     const tOf = (i) => Math.min(d - 0.001, start + (i / fps) * speed);
     let plan = ''; for (let i = 0; i < frames + 4; i++) plan += VERender.needsRender(project, tOf(i)) ? '1' : '0';
     await fetch(`/api/ui/export/plan?id=${id}`, { method: 'POST', headers: tokenH, body: plan });
+    // Mehrere Worker zeichnen gleichzeitig (ein Kern bleibt fürs Fenster frei)
+    const nW = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 1));
+    let pool = [];
+    try { for (let k = 0; k < nW; k++) { const wk = new Worker('export-worker.js'); wk.postMessage({ type: 'init', W, H: Hh, project, d }); pool.push(wk); } } catch { pool = []; }
+    let msgId = 0;
+    const inWorker = (wk, frames) => new Promise((resolve, reject) => {
+      const id = ++msgId;
+      const on = (e) => { if (e.data.id !== id) return; wk.removeEventListener('message', on); e.data.error ? reject(new Error(e.data.error)) : resolve(e.data.out); };
+      wk.addEventListener('message', on); wk.postMessage({ id, frames }, frames.map((f) => f.buf));
+    });
+    const per = Math.max(2, Math.min(32, Math.floor(56e6 / (W * Hh * 4))));
     const getBatch = async () => {
-      const r = await fetch(`/api/ui/export/src?id=${id}&n=12`, { headers: tokenH });
+      const r = await fetch(`/api/ui/export/src?id=${id}&n=${per}`, { headers: tokenH });
       if (r.status === 204) return null; if (!r.ok) throw new Error('Export abgebrochen');
       const ab = await r.arrayBuffer(), dv = new DataView(ab), out = [];
-      for (let o = 0; o + 8 <= ab.byteLength;) { const i = dv.getUint32(o, true), n = dv.getUint32(o + 4, true); out.push({ i, bmp: createImageBitmap(new Blob([new Uint8Array(ab, o + 8, n)], { type: 'image/jpeg' })) }); o += 8 + n; }
+      for (let o = 0; o + 8 <= ab.byteLength;) { const i = dv.getUint32(o, true), n = dv.getUint32(o + 4, true); out.push({ i, buf: ab.slice(o + 8, o + 8 + n) }); o += 8 + n; }
       return out;
     };
-    let next = getBatch(), sending = null;
-    for (;;) {
-      const batch = await next; if (!batch) break;
-      next = getBatch();
-      const blobs = [];
+    const renderHere = async (batch) => {
+      const res = [];
       for (const f of batch) {
-        const bmp = await f.bmp;
+        const bmp = await createImageBitmap(new ImageData(new Uint8ClampedArray(f.buf), W, Hh));
         renderFrame(o, bmp, tOf(f.i), project, W, Hh, { duration: d, noEnhance: true }); bmp.close();
-        blobs.push(toJpeg().then((b) => [f.i, b])); // JPEG-Kodierung läuft parallel weiter
+        res.push({ i: f.i, buf: o.getImageData(0, 0, W, Hh).data.buffer });
       }
-      const parts = [];
-      for (const [i, b] of await Promise.all(blobs)) { const h = new DataView(new ArrayBuffer(8)); h.setUint32(0, i, true); h.setUint32(4, b.size, true); parts.push(h.buffer, b); }
-      if (sending && !(await sending).ok) throw new Error('Export abgebrochen');
-      sending = fetch(`/api/ui/export/frames?id=${id}`, { method: 'POST', headers: tokenH, body: new Blob(parts) });
-    }
+      return res;
+    };
+    let next = getBatch(), sending = null;
+    try {
+      for (;;) {
+        const batch = await next; if (!batch) break;
+        next = getBatch();
+        let done;
+        if (pool.length) {
+          const chunks = pool.map(() => []); batch.forEach((f, k) => chunks[k % pool.length].push({ i: f.i, t: tOf(f.i), buf: f.buf }));
+          try { done = (await Promise.all(chunks.map((ch, k) => (ch.length ? inWorker(pool[k], ch) : [])))).flat(); }
+          catch (e) { console.warn('Worker-Export fehlgeschlagen, zeichne im Fenster weiter:', e); pool.forEach((w) => w.terminate()); pool = []; done = null; }
+        }
+        // Fallback (oder falls Worker ausfallen): im Fenster zeichnen – Frames ggf. neu holen geht nicht, daher nur wenn Puffer noch da sind
+        if (!done) done = await renderHere(batch.filter((f) => f.buf.byteLength));
+        const parts = [];
+        for (const f of done) { const h = new DataView(new ArrayBuffer(8)); h.setUint32(0, f.i, true); h.setUint32(4, f.buf.byteLength, true); parts.push(h.buffer, f.buf); }
+        if (sending && !(await sending).ok) throw new Error('Export abgebrochen');
+        sending = fetch(`/api/ui/export/frames?id=${id}`, { method: 'POST', headers: tokenH, body: new Blob(parts) });
+      }
+    } finally { pool.forEach((w) => w.terminate()); }
     if (sending && !(await sending).ok) throw new Error('Export abgebrochen');
     return {};
     } finally { st.exporting = false; }
@@ -852,7 +875,7 @@ function addLayer(layer, label) {
 function setLook(f, label) { st.project.filter = { ...DEFAULT_FILTER, ...f }; commit(`Look: ${label}`); toast(`Look „${esc(label)}“ angewendet`); }
 function capLayer() { return st.project.layers.find((l) => l.type === 'captions'); }
 const FX = [
-  ['⚡ Schnell', [
+  ['⭐ Beliebt', [
     ['🎙️', 'Auto-Untertitel', 'aus dem Ton', G('#7c5cff', '#22d3ee'), () => runAutoCaptions()],
     ['✨', 'Quality Booster', 'schärfer & klarer', G('#ff5ca8', '#7c5cff'), () => { st.project.enhance.enabled = !st.project.enhance.enabled; commit(st.project.enhance.enabled ? 'Quality Booster an' : 'Quality Booster aus'); select(null); }, () => st.project.enhance.enabled],
     ['🎬', 'Kino-Look', 'Balken + Farben', G('#0f172a', '#f59e0b'), () => { setLook({ contrast: 1.12, saturate: 0.85, vignette: 0.35 }, 'Kino'); addLayer({ type: 'effect', kind: 'letterbox', name: 'Kino-Balken', amount: 0.11, start: 0, end: dur() }, 'Kino-Balken'); }],
@@ -959,10 +982,7 @@ function renderLive() {
     const name = lv.auto;
     b.append(provBar, el('div', { class: 'st', style: 'margin-top:8px' }, el('span', { class: 'dot' }), el('span', {}, el('b', {}, name), lv.analyzing ? ' schaut sich dein Video an und analysiert alles… (du kannst schon schreiben)' : lv.autoBusy ? ' arbeitet an deiner Anfrage…' : lv.analyzed ? ' kennt dein Video – schreib oder sprich einfach.' : ' ist bereit – schreib oder sprich einfach.'),
       lv.autoBusy ? el('a', { style: 'margin-left:auto', onclick: () => api('/api/ui/stop') }, 'Stopp') : el('a', { style: 'margin-left:auto', title: 'Die KI vergisst den bisherigen Verlauf', onclick: () => api('/api/ui/newchat') }, 'Neuer Chat')),
-      lv.provider === 'gemini' ? el('div', { class: 'muted', style: 'margin-top:4px;font-size:11px' }, `Modell: ${lv.geminiModel || 'Gemini'} · kostenlos · `, el('a', { onclick: () => { st.showKeyForm = true; renderLive(); } }, 'Schlüssel ändern')) : '',
-      el('div', { class: 'aimode' },
-        ...[['smart', '🧠 Schlau', 'Stärkstes Modell, denkt gründlich nach – am besten fürs Erkennen und Markieren'], ['fast', '⚡ Schnell', 'Flinkeres Modell – gut für einfache Sachen wie Text, Look, Export']].map(([m, label, tip]) =>
-          el('button', { class: (lv.aiMode || 'smart') === m ? 'on' : '', title: tip, onclick: () => api('/api/ui/aimode', { mode: m }).then(() => toast(m === 'smart' ? '🧠 Schlau-Modus: stärkstes Modell, gründlicher' : '⚡ Schnell-Modus: flinker, für einfache Aufgaben')) }, label))));
+      lv.provider === 'gemini' ? el('div', { class: 'muted', style: 'margin-top:4px;font-size:11px' }, `Modell: ${lv.geminiModel || 'Gemini'} · kostenlos · `, el('a', { onclick: () => { st.showKeyForm = true; renderLive(); } }, 'Schlüssel ändern')) : '');
   } else if (who) {
     const busy = st.job && st.job.status === 'running' && st.job.fromChat;
     b.append(el('div', { class: 'st' }, el('span', { class: 'dot' }), el('span', {}, el('b', {}, who), busy ? ' arbeitet an deiner Anfrage…' : lv.listening.length ? ' hört zu – schreib oder sprich einfach.' : ' ist im Live-Modus.')));
