@@ -243,7 +243,24 @@ const SETTINGS_FILE = path.join(HOME, 'settings.json');
 const settings = (() => { try { return JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch { return {}; } })();
 const aiMode = () => 'smart'; // immer Schlau-Modus (stärkstes Modell)
 // Schlau = stärkstes Modell mit mehr Nachdenken; Schnell = flinkes Modell
-const autoModel = () => process.env.VIBEEDIT_MODEL || (aiMode() === 'fast' ? 'sonnet' : 'opus');
+// Stärkstes Modell zuerst; ist es im Abo nicht enthalten, automatisch das nächste (wird gemerkt, nach 24 h neu probiert)
+const MODEL_CHAIN = ['opus', 'sonnet', ''];
+const modelIdx = () => { const f = settings.modelFallback; return f && Date.now() - f.at < 24 * 3600e3 ? Math.min(f.idx, MODEL_CHAIN.length - 1) : 0; };
+const autoModel = () => process.env.VIBEEDIT_MODEL || MODEL_CHAIN[modelIdx()];
+const isModelErr = (t) => /selected model|model.{0,40}(not exist|not found|not available|nicht verfügbar|no access|not have access|not allowed|not supported|unavailable)|(invalid|unknown|unsupported) model|access to (this|the) model|model_not|not_found_error/i.test(String(t || ''));
+// Modell nicht verfügbar: aufs nächste umschalten, Prozess neu starten und die Anfrage nochmal schicken
+function modelFailed(t, detail) {
+  const A = S.auto, i = modelIdx();
+  if (!process.env.VIBEEDIT_MODEL && i < MODEL_CHAIN.length - 1 && (t.modelRetries || 0) < 2) {
+    t.modelRetries = (t.modelRetries || 0) + 1;
+    settings.modelFallback = { idx: i + 1, at: Date.now() }; saveSettings();
+    log(`Modell ${MODEL_CHAIN[i] || 'Standard'} nicht verfügbar (${String(detail).slice(0, 160)}) → nehme ${MODEL_CHAIN[i + 1] || 'Standardmodell'}`);
+    if (A.proc) { try { A.proc.kill('SIGTERM'); } catch {} A.proc = null; }
+    bumpJob(JOB(), 'Wechsle auf ein verfügbares Claude-Modell…');
+    return sendTurn(t);
+  }
+  finishTurn('Claude konnte kein verfügbares Modell nutzen: ' + String(detail).replace(/\s+/g, ' ').slice(0, 220), true);
+}
 const autoEffort = () => process.env.VIBEEDIT_EFFORT || (aiMode() === 'fast' ? 'low' : 'medium');
 function setAiMode(mode) {
   settings.aiMode = mode === 'fast' ? 'fast' : 'smart';
@@ -263,7 +280,7 @@ function agentProc() {
   fs.writeFileSync(cfg, JSON.stringify({ mcpServers: { vibeedit: { command: process.execPath, args: [path.join(__dirname, 'mcp.js')], env: { VIBEEDIT_PORT: String(PORT), VIBEEDIT_HOME: HOME } } } }));
   const tools = TOOLS.map((t) => 'mcp__vibeedit__' + t.name).filter((n) => !/wait_for_user_request|reply_to_user/.test(n));
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-    '--model', autoModel(), '--effort', autoEffort(),
+    ...(autoModel() ? ['--model', autoModel()] : []), '--effort', autoEffort(),
     '--system-prompt', AUTO_SYS, '--tools', '', '--setting-sources', '', '--disable-slash-commands',
     '--strict-mcp-config', '--mcp-config', cfg, ...(A.session ? ['--resume', A.session] : []), '--allowedTools', ...tools];
   const env = { ...process.env, PATH: [path.dirname(process.execPath), path.dirname(S.claude), '/opt/homebrew/bin', '/usr/local/bin', process.env.PATH || '/usr/bin:/bin'].join(':') };
@@ -290,6 +307,7 @@ function agentProc() {
       }
       if (ev.type === 'result') {
         const r = ev.result != null ? String(ev.result) : t.lastText;
+        if (ev.is_error && isModelErr(r)) { modelFailed(t, r); continue; }
         // Anmeldefehler: verständlich erklären und Prozess beenden, damit der nächste Versuch neue Zugangsdaten liest
         if (ev.is_error && isAuthErr(r)) { try { proc.kill('SIGTERM'); } catch {} authFailed(t, r); }
         else finishTurn(r, !!ev.is_error);
@@ -306,6 +324,7 @@ function agentProc() {
     if (A.resumed && !t.retried && !t.first && /session|conversation/i.test(e) && /not found|no conversation|invalid/i.test(e)) { A.session = null; t.retried = true; return sendTurn(t); }
     if (t.stopped) return finishTurn('Abgebrochen.', false);
     const tail = e.split('\n').slice(-3).join(' ').slice(0, 300);
+    if (isModelErr(e)) return modelFailed(t, tail);
     if (isAuthErr(tail)) return authFailed(t, tail);
     finishTurn( `Claude konnte die Anfrage nicht bearbeiten${tail ? ': ' + tail : '.'}`, true);
   };
@@ -435,8 +454,14 @@ async function geminiPickModels(key) {
     if (!flash) throw new Error('Mit diesem Schlüssel ist kein passendes Gemini-Modell verfügbar.');
     // Kurzer Test, ob der Schlüssel wirklich antworten darf
     try { await gemFetch(`${GEM_API}/models/${flash}:generateContent`, { contents: [{ role: 'user', parts: [{ text: 'Antworte nur mit OK' }] }] }); }
-    catch (e) { throw new Error(e.status === 429 ? 'Schlüssel ok, aber das Gratis-Kontingent ist gerade aufgebraucht – später nochmal versuchen.' : 'Test-Anfrage fehlgeschlagen: ' + e.message); }
-    settings.geminiModel = flash; settings.geminiLite = lite; settings.geminiAuth = auth; delete settings.gemNoThink; saveSettings();
+    catch (e) {
+      // Überlastet heißt: Schlüssel funktioniert, Google ist nur gerade voll → trotzdem speichern (es gibt Ausweich-Modelle)
+      if (!(e.status === 503 || e.status === 500 || /overloaded|high demand/i.test(e.message))) throw new Error(e.status === 429 ? 'Schlüssel ok, aber das Gratis-Kontingent ist gerade aufgebraucht – später nochmal versuchen.' : 'Test-Anfrage fehlgeschlagen: ' + e.message);
+    }
+    settings.geminiModel = flash; settings.geminiLite = lite; settings.geminiAuth = auth; delete settings.gemNoThink;
+    // Ausweich-Modelle, falls das Hauptmodell überlastet oder sein Gratis-Kontingent leer ist
+    settings.geminiAlts = [...rank(usable.filter((n) => n !== flash && !/lite/.test(n) && !/latest/.test(n))).slice(0, 2), ...(lite && lite !== flash ? [lite] : [])];
+    saveSettings();
     return flash;
   } finally { geminiKey.override = null; geminiKey.authMode = null; }
 }
@@ -508,10 +533,16 @@ function gemGenConfig() {
   if (!settings.gemNoThink) g.thinkingConfig = aiMode() === 'fast' ? { thinkingBudget: /lite/.test(settings.geminiLite || '') ? 0 : 512 } : { thinkingBudget: -1 };
   return g;
 }
+// Beim Modellwechsel mitten im Gespräch: Denk-Signaturen des alten Modells neutralisieren (sonst lehnt Gemini den Verlauf ab)
+function gemSwitchModel(G) {
+  for (const c of G.contents) if (c.role === 'model') c.parts = c.parts.filter((p) => !p.thought).map((p) => (p.functionCall ? { ...p, thoughtSignature: 'skip_thought_signature_validator' } : (({ thoughtSignature, ...rest }) => rest)(p)));
+  for (const c of G.contents) if (!c.parts.length) c.parts = [{ text: '…' }];
+}
 async function geminiRun(t) {
   const A = S.auto, key = geminiKey();
   if (!key) return finishTurn('Für Gemini fehlt noch der kostenlose Schlüssel – im Chat oben auf „Gemini“ klicken und ihn einfügen.', true);
-  const model = aiMode() === 'fast' ? settings.geminiLite || settings.geminiModel : settings.geminiModel;
+  if (!settings.geminiAlts) { try { await geminiPickModels(key); } catch (e) { log('Gemini-Modellsuche: ' + e.message); } }
+  let model = settings.geminiModel;
   if (!model) return finishTurn('Gemini ist noch nicht eingerichtet – Schlüssel bitte nochmal einfügen.', true);
   const G = (S.gem = S.gem || { contents: [] });
   // Bilder aus früheren Runden entfernen (spart viel vom Gratis-Kontingent), Verlauf begrenzen
@@ -530,10 +561,23 @@ async function geminiRun(t) {
         catch (e) {
           if (e.name === 'AbortError' || t.stopped) return finishTurn('Abgebrochen.', false);
           if (e.status === 400 && /thinking/i.test(e.message) && !settings.gemNoThink) { settings.gemNoThink = true; saveSettings(); continue; }
+          // Modell gibt es nicht (mehr) / nicht für diesen Schlüssel → einmal das beste verfügbare neu suchen
+          if (!t.gemRepick && (e.status === 404 || (/model/i.test(e.message) && /not found|not supported|unavailable|does not exist|no longer/i.test(e.message)))) {
+            t.gemRepick = true; bumpJob(JOB(), 'Suche ein verfügbares Gemini-Modell…');
+            try { await geminiPickModels(key); model = settings.geminiModel; log('Gemini-Modell gewechselt auf ' + model); continue; } catch (e2) { log('Gemini-Modellsuche: ' + e2.message); }
+          }
+          // Überlastet („The model is overloaded“) oder Kontingent dieses Modells leer → anderes Gemini-Modell nehmen
+          const alts = (settings.geminiAlts || []).filter((m) => m !== model && !(t.triedModels || []).includes(m));
+          if ((e.status === 503 || e.status === 500 || e.status === 429 || /overloaded|unavailable|high demand/i.test(e.message)) && alts.length) {
+            (t.triedModels = t.triedModels || [model]).push(alts[0]);
+            log(`Gemini ${model}: ${e.message.slice(0, 120)} → weiche aus auf ${alts[0]}`);
+            model = alts[0]; gemSwitchModel(G); bumpJob(JOB(), `Gemini-Modell ausgelastet – nehme ${model}…`); continue;
+          }
           const retry = e.status === 429 || e.status === 500 || e.status === 503;
           const wait = Math.min(30, +(((e.body && e.body.error && e.body.error.details) || []).map((d) => d.retryDelay).find(Boolean) || '').replace('s', '') || (attempt + 1) * 5);
           if (retry && attempt < 2 && wait <= 30) { bumpJob(JOB(), `Gemini-Gratis-Limit – warte ${Math.round(wait)} s…`); await sleep(wait * 1000); continue; }
           if (e.status === 429) return finishTurn('Das kostenlose Gemini-Kontingent ist gerade aufgebraucht. Warte kurz (bzw. bis morgen) oder schalte oben auf Claude um.', true);
+          if (e.status === 503 || e.status === 500 || /overloaded|high demand/i.test(e.message)) return finishTurn('Google ist gerade überlastet (alle Gemini-Modelle). Bitte in einer Minute nochmal schicken – oder oben auf Claude umschalten.', true);
           if (e.status === 400 && /API key|API_KEY/i.test(e.message)) return finishTurn('Google lehnt den Gemini-Schlüssel ab – bitte neu einfügen (oben im Chat „Gemini“ → Schlüssel ändern).', true);
           throw e;
         }
