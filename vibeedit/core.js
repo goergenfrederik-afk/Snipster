@@ -387,8 +387,28 @@ function setProvider(p) {
   broadcast('live', liveInfo());
   setTimeout(wantAnalysis, 800);
 }
+// Eingefügten Schlüssel säubern: Leerzeichen/Zeilenumbrüche, Anführungszeichen, „GEMINI_API_KEY=…“, „export …“, „?key=…“
+function cleanGeminiKey(raw) {
+  let k = String(raw || '').trim().replace(/^export\s+/i, '');
+  const m = k.match(/[?&]key=([^&\s]+)/); if (m) k = decodeURIComponent(m[1]);
+  k = k.replace(/^[A-Z_]*(?:API_?KEY|KEY)\s*[=:]\s*/i, '').replace(/\s+/g, '').replace(/^["'`]+|["'`;,]+$/g, '');
+  return k;
+}
+function geminiKeyProblem(k) {
+  if (!k) return 'Bitte den Schlüssel einfügen.';
+  if (/^sk-ant-/.test(k)) return 'Das ist ein Claude-Schlüssel, kein Gemini-Schlüssel. Den Gemini-Schlüssel gibt es auf aistudio.google.com/apikey.';
+  if (/^sk-/.test(k)) return 'Das ist ein OpenAI-Schlüssel, kein Gemini-Schlüssel. Den Gemini-Schlüssel gibt es auf aistudio.google.com/apikey.';
+  if (k.length < 20) return 'Der Schlüssel ist zu kurz – wurde er vollständig kopiert? (In AI Studio auf das Kopier-Symbol neben dem Schlüssel klicken.)';
+  if (!/^[\x21-\x7e]+$/.test(k)) return 'Der Schlüssel enthält ungültige Zeichen – bitte direkt aus AI Studio kopieren.';
+  return null;
+}
 async function gemFetch(url, body, signal) {
-  const r = await fetch(url, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', 'x-goog-api-key': geminiKey.override || geminiKey() }, body: body ? JSON.stringify(body) : undefined, signal });
+  const key = geminiKey.override || geminiKey();
+  // Neuere Google-Schlüssel (z. B. „AQ.…“) gehen je nach Konto nur als Header oder nur als ?key= – beides wird unterstützt
+  const viaQuery = (geminiKey.authMode || settings.geminiAuth) === 'query';
+  if (viaQuery) url += (url.includes('?') ? '&' : '?') + 'key=' + encodeURIComponent(key);
+  const headers = { 'content-type': 'application/json' }; if (!viaQuery) headers['x-goog-api-key'] = key;
+  const r = await fetch(url, { method: body ? 'POST' : 'GET', headers, body: body ? JSON.stringify(body) : undefined, signal });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { const e = new Error((j.error && j.error.message) || 'HTTP ' + r.status); e.status = r.status; e.body = j; throw e; }
   return j;
@@ -397,9 +417,14 @@ async function gemFetch(url, body, signal) {
 async function geminiPickModels(key) {
   geminiKey.override = key;
   try {
-    let j;
-    try { j = await gemFetch(`${GEM_API}/models?pageSize=200`); }
-    catch (e) { throw new Error(e.status === 400 || e.status === 403 ? 'Google lehnt den Schlüssel ab: ' + e.message : 'Google nicht erreichbar: ' + e.message); }
+    let j, auth = 'header';
+    const bad = (e) => e.status === 400 || e.status === 401 || e.status === 403;
+    try { geminiKey.authMode = 'header'; j = await gemFetch(`${GEM_API}/models?pageSize=200`); }
+    catch (e) {
+      if (!bad(e)) throw new Error('Google nicht erreichbar: ' + e.message);
+      try { geminiKey.authMode = 'query'; j = await gemFetch(`${GEM_API}/models?pageSize=200`); auth = 'query'; }
+      catch (e2) { throw new Error('Google lehnt den Schlüssel ab: ' + e.message + ' – Tipp: In AI Studio (aistudio.google.com/apikey) einen neuen Schlüssel erstellen und mit dem Kopier-Symbol kopieren.'); }
+    }
     const ok = (j.models || []).filter((m) => (m.supportedGenerationMethods || []).includes('generateContent')).map((m) => m.name.replace(/^models\//, ''));
     const usable = ok.filter((n) => /^gemini/.test(n) && /flash/.test(n) && !/image|tts|audio|live|embed|thinking|exp|computer|robotics|native/.test(n));
     const ver = (n) => { const m = n.match(/gemini-(\d+(?:\.\d+)?)/); return m ? +m[1] : 0; };
@@ -410,9 +435,9 @@ async function geminiPickModels(key) {
     // Kurzer Test, ob der Schlüssel wirklich antworten darf
     try { await gemFetch(`${GEM_API}/models/${flash}:generateContent`, { contents: [{ role: 'user', parts: [{ text: 'Antworte nur mit OK' }] }] }); }
     catch (e) { throw new Error(e.status === 429 ? 'Schlüssel ok, aber das Gratis-Kontingent ist gerade aufgebraucht – später nochmal versuchen.' : 'Test-Anfrage fehlgeschlagen: ' + e.message); }
-    settings.geminiModel = flash; settings.geminiLite = lite; saveSettings();
+    settings.geminiModel = flash; settings.geminiLite = lite; settings.geminiAuth = auth; saveSettings();
     return flash;
-  } finally { geminiKey.override = null; }
+  } finally { geminiKey.override = null; geminiKey.authMode = null; }
 }
 // JSON-Schema der Tools → Gemini-Format (freie Objekte werden als JSON-Text übergeben)
 const GEM_SKIP = /^(wait_for_user_request|reply_to_user|set_project)$/;
@@ -1329,8 +1354,8 @@ function createServer(TOKEN) {
           case '/api/ui/closevideo': { S.video = null; S.project = M.defaultProject(); S.undo = []; S.redo = []; S.rev++; S.analysis = null; save(); broadcast('state', fullState()); activity({ agent: 'Du', kind: 'open', title: 'Video entfernt', status: 'done' }); return json(res, 200, {}); }
           case '/api/ui/provider': { const b = await readJson(req); setProvider(b.provider); return json(res, 200, { provider: provider() }); }
           case '/api/ui/gemini-key': {
-            const b = await readJson(req), key = String(b.key || '').trim();
-            if (!/^[A-Za-z0-9_\-]{20,}$/.test(key)) return json(res, 400, { error: 'Das sieht nicht nach einem Gemini-Schlüssel aus (beginnt meist mit „AIza…“).' });
+            const b = await readJson(req), key = cleanGeminiKey(b.key), problem = geminiKeyProblem(key);
+            if (problem) return json(res, 400, { error: problem });
             try { const model = await geminiPickModels(key); saveGeminiKey(key); setProvider('gemini'); return json(res, 200, { ok: true, model }); }
             catch (e) { return json(res, 400, { error: e.message }); }
           }

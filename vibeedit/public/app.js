@@ -929,7 +929,7 @@ function renderLive() {
   const provBar = el('div', { class: 'aimode prov' }, ...[['claude', '✳︎ Claude (Abo)', 'Nutzt dein Claude-Abo – am stärksten'], ['gemini', '✦ Gemini (gratis)', 'Kostenlos mit eigenem Google-Schlüssel – schont dein Claude-Kontingent']].map(([p, l, tip]) =>
     el('button', { class: (lv.provider || 'claude') === p ? 'on' : '', title: tip, onclick: () => api('/api/ui/provider', { provider: p }) }, l)));
   const keyForm = () => {
-    const inp = el('input', { type: 'password', placeholder: 'Gemini-Schlüssel einfügen (AIza…)', autocomplete: 'off' });
+    const inp = el('input', { type: 'password', placeholder: 'Gemini-Schlüssel hier einfügen', autocomplete: 'off' });
     const btn = el('button', { class: 'gsave' }, 'Speichern');
     btn.onclick = async () => {
       btn.disabled = true; btn.textContent = 'Prüfe…';
