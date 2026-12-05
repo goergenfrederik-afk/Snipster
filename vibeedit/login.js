@@ -48,7 +48,8 @@ function readPaste(prompt) {
 // Prüfen, ob Claude mit dieser Anmeldung wirklich antwortet
 function verify(claude, token) {
   const env = { ...process.env };
-  if (token) env.CLAUDE_CODE_OAUTH_TOKEN = token; else delete env.CLAUDE_CODE_OAUTH_TOKEN;
+  // Mit Schlüssel: einen evtl. gesetzten API-Key ignorieren, damit wirklich das Abo genutzt (und geprüft) wird
+  if (token) { env.CLAUDE_CODE_OAUTH_TOKEN = token; delete env.ANTHROPIC_API_KEY; delete env.ANTHROPIC_AUTH_TOKEN; } else delete env.CLAUDE_CODE_OAUTH_TOKEN;
   const r = spawnSync(claude, ['-p', 'Antworte nur mit: OK', '--model', 'haiku', '--output-format', 'json', '--tools', '', '--setting-sources', '', '--strict-mcp-config'], { env, encoding: 'utf8', timeout: 90000, cwd: os.tmpdir() });
   let j = null; try { j = JSON.parse(String(r.stdout || '').trim().split('\n').pop()); } catch {}
   if (j && !j.is_error) return { ok: true };
@@ -73,7 +74,8 @@ async function reload() { try { if (await core.ping()) await core.request('POST'
 
   // 2) Neuen Schlüssel erzeugen – Ausgabe wird mitgeschnitten, damit du nichts kopieren musst
   console.log('  1) Gleich öffnet sich der Browser. Melde dich mit deinem Claude-Konto an und bestätige.');
-  console.log('  2) Danach holt Vibeedit sich den Schlüssel automatisch.\n');
+  console.log('  2) Danach holt Vibeedit sich den Schlüssel automatisch.');
+  console.log('  ⚠️  Der Schlüssel ist wie ein Passwort – die Ausgabe unten nicht kopieren oder weitergeben.\n');
   const log = path.join(os.tmpdir(), 'vibeedit-login-' + process.pid + '.txt');
   let tok = null;
   try {

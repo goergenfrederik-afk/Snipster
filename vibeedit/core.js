@@ -240,7 +240,7 @@ function agentProc() {
   const env = { ...process.env, PATH: [path.dirname(process.execPath), path.dirname(S.claude), '/opt/homebrew/bin', '/usr/local/bin', process.env.PATH || '/usr/bin:/bin'].join(':') };
   // Langlebiger Login-Token aus „npm run login“ (claude setup-token) – zuverlässiger als die normale Anmeldung im Hintergrund
   A.withToken = false;
-  if (!A.noToken) { try { const tok = fs.readFileSync(TOKEN_FILE, 'utf8').replace(/\s+/g, ''); if (tok) { env.CLAUDE_CODE_OAUTH_TOKEN = tok; A.withToken = true; } } catch {} }
+  if (!A.noToken) { try { const tok = fs.readFileSync(TOKEN_FILE, 'utf8').replace(/\s+/g, ''); if (tok) { env.CLAUDE_CODE_OAUTH_TOKEN = tok; A.withToken = true; delete env.ANTHROPIC_API_KEY; delete env.ANTHROPIC_AUTH_TOKEN; } } catch {} }
   else delete env.CLAUDE_CODE_OAUTH_TOKEN;
   const proc = spawn(S.claude, args, { cwd: AGENT_DIR, env, stdio: ['pipe', 'pipe', 'pipe'] });
   A.proc = proc; A.err = ''; A.resumed = !!A.session;
