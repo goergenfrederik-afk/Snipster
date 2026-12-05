@@ -123,6 +123,13 @@ Im Tab **„✦ Effekte“** fügt ein Klick auf eine Karte den Effekt an der ak
 
 ---
 
+## Schnell: Aufträge in Sekunden
+
+Beim Laden schaut sich die KI das Video einmal gründlich an und merkt sich, wo jedes Ding in jeder Szene ist (auch wenn es sich bewegt). Danach geht vieles fast sofort:
+- **„Mach den Teppich blau“ / „Mach die Flasche rot“** → wird ohne KI-Wartezeit direkt aus der Analyse umgefärbt (unter 1 s).
+- **Verpixeln, Kreis um etwas, Schweif, Emoji über dem Kopf, Titel, Looks** → die KI braucht meist nur einen Schritt (ca. 5–10 s).
+- Erst wenn etwas nicht in der Analyse steht, schaut sie gründlich nach (dauert länger).
+
 ## Automatische Updates
 
 Ab Version 2.6 aktualisiert sich Vibeedit selbst: Beim Start und danach alle 3 Stunden schaut es nach, ob es eine neue Version gibt. Wenn ja, lädt es sie herunter, prüft sie und startet neu. Das passiert nur, wenn gerade keine KI-Antwort und kein Export läuft. Das Fenster lädt danach von allein neu. Die vorige Version liegt zur Sicherheit in `~/.vibeedit/previous-version`.

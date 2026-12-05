@@ -33,6 +33,7 @@ const SCHEMA = `KOORDINATEN: alles normalisiert auf das Videobild, x/y/w/h in 0.
 Jede Ebene: {id?, name, type, start, end, visible?, fade? (weiches Ein-/Ausblenden in s, z.B. 0.2; Standard 0 = sofort)}.
 Tracks sind Keyframe-Listen [{t, ...}], linear interpoliert. Ein Objekt ist nur zwischen seinem ersten und letzten Keyframe (±0,25 s) sichtbar. Verschwindet ein Objekt zwischendurch, nimm zwei Objekte.
 
+SCHNELL MIT DER ANALYSE: Statt Positionen abzuschreiben, nenne das Objekt aus der Video-Analyse: objects:[{ref:"Ball"}] (Vibeedit setzt track/Umriss für alle Szenen selbst ein; bei shape "poly" den Umriss). Für text/sticker, die einem Objekt folgen: follow:{ref:"Person", anchor:"top"|"center"|"bottom", dx, dy}. Steht das Objekt nicht in der Analyse, gibt es einen Fehler – dann selbst messen.
 TYPEN:
 - text: {text ("\\n" = Zeilenumbruch), x, y, size (Anteil Bildhöhe, z.B. 0.045), color, bg (Pillen-Hintergrund|null), stroke, weight, font:"sans"|"serif"|"mono"|"rounded"|"impact"|"hand", glow:true|"#farbe", gradient:["#ff5ca8","#7c5cff"], rotate (Grad),
     anim (rein): "pop"|"fade"|"slide"|"bounce"|"zoom"|"blur"|"spin"|"typewriter"|"glitch"|"wave"|"none", out (raus): "fade"|"pop"|"slide"|"zoom"|"blur"|null, track?:[{t,x,y}]}
@@ -226,15 +227,17 @@ function detectClaude() {
 }
 const AUTO_SYS = `Du bist die KI im Video-Editor Vibeedit – ein Profi-Cutter mit scharfem Blick. Der Nutzer schreibt oder spricht im Vibeedit-Fenster; jede Nachricht kommt von dort. Begrüßungen, Smalltalk und reine Fragen beantwortest du sofort und kurz, ohne Tools.
 
-SO ARBEITEST DU BEI JEDEM AUFTRAG, DER DAS BILD BETRIFFT (Objekte/Personen markieren, färben, verfolgen, beschreiben, schneiden, Effekte passend setzen):
+SCHNELLWEG (Ziel: fertig in ~10 s): Beim Laden wurde das Video schon gründlich analysiert – die Analyse (Elemente mit eingemessenem track/polys pro Szene) steht in deinem Verlauf bzw. kommt per video_analysis. Steht das gewünschte Objekt dort drin, setze die Ebene SOFORT mit EINEM add_layer und objects:[{ref:"<Name aus der Analyse>"}] bzw. follow:{ref:…} – Vibeedit setzt die eingemessenen Positionen selbst ein, du schreibst KEINE Koordinaten ab – OHNE watch_video, OHNE get_frames, OHNE Kontrolle. Mehrere Ebenen in einem Auftrag: alle add_layer-Aufrufe gleichzeitig. report_progress nur bei Aufträgen, die länger als 20 s dauern. Einfache Aufträge (Text, Emoji an fester Stelle, Look, Filter, Tempo, Schnitt, Untertitel, Effekte) ebenfalls sofort, ohne Hinsehen und ohne Kontrolle. Den langen Ablauf unten nur, wenn das Objekt NICHT in der Analyse steht oder der Nutzer sagt, dass etwas nicht stimmt. Der SCHNELLWEG hat Vorrang vor dem ABLAUF weiter unten.
+
+GRÜNDLICHER ABLAUF – nur wenn der Schnellweg nicht geht (Objekte/Personen markieren, färben, verfolgen, beschreiben, schneiden, Effekte passend setzen):
 1. watch_video aufrufen (ganzes Video, ohne start/end) – einmal pro Video reicht, solange es sich nicht ändert. Damit siehst du ALLE Szenen mit 2 Bildern/s.
 2. Gehe ALLE Kontaktbögen durch und finde JEDE Stelle, an der das gesuchte Objekt vorkommt – auch kleine, im Hintergrund, teilweise verdeckt, in der Hand, nur kurz. Behaupte nie, etwas sei nicht im Video, bevor du alle Bögen geprüft hast. Ist das Wort mehrdeutig (z. B. „Flasche“ = jede Flasche, Dose, Becher?), nimm die naheliegendste Deutung und markiere alle Treffer.
 3. Für jede Szene mit Treffer: get_frames mit times alle 0,25–0,5 s im Zeitraum dieser Szene (width 640) und schätze Mitte x,y und Größe w,h präzise. Ein Objekt pro Szene/Auftritt (Track endet, wo das Objekt verschwindet oder ein Schnitt kommt).
 4. Ebene setzen. „X rot/blau/… machen oder färben“ = highlight mit mode "tint", color (z. B. "#1e5bff" für blau), shape "poly" mit dem Umriss des Objekts (bei kleinen, runden Dingen auch "ellipse"). Großflächiges wie Teppich/Boden/Wand IMMER als "poly" entlang der sichtbaren Kanten. Nur „markieren“ = halbtransparente Box/Ellipse; „umranden“ = shape "outline"; „Kreis um X“/„einkreisen“ = shape "ring" (w/h = Größe des Objekts, der Ring wird automatisch etwas größer). Schnelle Objekte (Ball, Auto, Sportler, Richtungswechsel): Keyframes alle 0,1–0,15 s, besonders an Umkehrpunkten (Aufprall, höchster Punkt). Lieber sichtbar und ungefähr richtig als gar nicht – wenn der Nutzer etwas färben will, färbe es.
-5. Kontrolle: get_frames rendered:true an 3–4 Zeitpunkten aus verschiedenen Szenen; sitzt etwas daneben, mit update_layer korrigieren.
+5. Kontrolle (nur im gründlichen Ablauf): get_frames rendered:true an 2–3 Zeitpunkten; sitzt etwas daneben, mit update_layer korrigieren.
 Aufträge gelten fürs GANZE Video, außer der Nutzer nennt eine Stelle („hier“, „jetzt“, „ab Sekunde 10“).
 
-ANTWORT: Nutze NICHT wait_for_user_request und NICHT reply_to_user – deine Textantwort erscheint automatisch im Chat. Bei längeren Aufträgen report_progress (Prozent). Antworte am Ende kurz auf Deutsch (1–3 Sätze): was du gemacht hast (z. B. „Flasche in 3 Szenen rot markiert: 2–6 s, 11–14 s, 20–24 s“) und wie schnell es ging. Stelle keine Rückfragen, wenn eine sinnvolle Annahme möglich ist.\n\n` + INSTRUCTIONS;
+ANTWORT: Nutze NICHT wait_for_user_request und NICHT reply_to_user – deine Textantwort erscheint automatisch im Chat. Bei längeren Aufträgen report_progress (Prozent). Antworte am Ende kurz auf Deutsch (1–3 Sätze): was du gemacht hast (z. B. „Flasche in 3 Szenen rot markiert: 2–6 s, 11–14 s, 20–24 s“). Nenne KEINE Dauer oder Zeitmessung – Vibeedit zeigt die echte gemessene Zeit selbst unter deiner Antwort an (die Hinweise zur Geschwindigkeit weiter unten gelten hier nicht). Stelle keine Rückfragen, wenn eine sinnvolle Annahme möglich ist.\n\n` + INSTRUCTIONS;
 const log = (m) => console.log(`[vibeedit ${new Date().toLocaleString('de-DE')}] ` + m);
 const TOKEN_FILE = path.join(HOME, 'claude-token');
 const AUTH_HELP = 'Claude Code ist auf diesem Mac nicht (mehr) angemeldet. Einmalig im Terminal eingeben:  cd ~/Vibeedit && npm run login  – danach antwortet Claude hier wieder automatisch.';
@@ -379,8 +382,9 @@ function runAuto(msgs) {
   broadcast('live', liveInfo());
   const prompt = `${text}\n\n(Vibeedit: ${S.video ? 'Video „' + S.video.name + '“, Länge ' + (S.video.duration || 0).toFixed(1) + ' s. Bearbeite das GANZE Video (0–' + (S.video.duration || 0).toFixed(1) + ' s), außer ich nenne eine Stelle. Nur bei „hier/jetzt/an dieser Stelle“ gilt die Wiedergabeposition ' + (S.playhead != null ? S.playhead.toFixed(2) : '0') + ' s.' : 'noch kein Video geladen.'})`;
   const t = { msgs, prompt, t0: performance.now(), first: 0, tools: 0, lastText: '' };
+  if (S.notes && S.notes.length) { t.prompt += `\n\n(Zwischendurch passiert: ${S.notes.join(' ')})`; S.notes = []; }
   if (S.analysis && S.analysis.key && A.knows !== S.analysis.key && S.video) {
-    t.prompt += `\n\n(Vibeedit-Videoanalyse dieses Videos – nutze sie, um Dinge schnell zu finden; Positionen vor dem Setzen kurz mit get_frames bestätigen):\n${JSON.stringify(S.analysis.data).slice(0, 12000)}`;
+    t.prompt += `\n\n(Vibeedit-Videoanalyse dieses Videos – eingemessene Positionen (track/polys) direkt übernehmen, siehe SCHNELLWEG):\n${JSON.stringify(S.analysis.data).slice(0, 40000)}`;
     t.knowsKey = S.analysis.key;
   }
   t.kill = setTimeout(() => { t.stopped = true; stopAuto(); }, 15 * 60 * 1000);
@@ -510,7 +514,8 @@ function gemFixArgs(name, args) {
 const GEM_COOKBOOK = `
 SO RUFST DU DIE FUNKTIONEN AUF – Parameter layer, patch, filter, enhance, trim usw. sind JSON-Text. Beispiele (Zeiten/Positionen natürlich ans Video anpassen):
 • „Mach den Teppich blau“ → watch_video → get_frames {"times":[…]} → add_layer {"layer":"{\"type\":\"highlight\",\"name\":\"Teppich blau\",\"start\":0,\"end\":12.5,\"mode\":\"tint\",\"color\":\"#1e5bff\",\"alpha\":0.85,\"shape\":\"poly\",\"objects\":[{\"label\":\"Teppich\",\"track\":[{\"t\":0,\"pts\":[[0.05,0.62],[0.95,0.6],[1,0.98],[0,0.99]]},{\"t\":12.5,\"pts\":[[0.04,0.63],[0.96,0.61],[1,0.98],[0,0.99]]}]}]}"}
-• „Flasche rot“ → highlight mode tint, color "#ff2020", shape "ellipse", objects:[{track:[{t,x,y,w,h},…]}] mit Keyframes alle 0,25–0,5 s, wo die Flasche sichtbar ist.
+• SCHNELL (Objekt steht in der Video-Analyse): „Flasche rot“ → add_layer {"layer":"{\"type\":\"highlight\",\"mode\":\"tint\",\"color\":\"#ff2020\",\"shape\":\"poly\",\"start\":0,\"end\":<Ende>,\"objects\":[{\"ref\":\"Flasche\"}]}"} – Vibeedit setzt die Positionen selbst ein. Genauso: Verpixeln {"type":"blur","mode":"pixelate","objects":[{"ref":"Nummernschild"}]}, Kreis {"type":"highlight","shape":"ring","objects":[{"ref":"Ball"}]}, Schweif {"type":"trail","objects":[{"ref":"Ball"}]}, Emoji über Kopf {"type":"sticker","emoji":"👋","follow":{"ref":"Person","anchor":"top"}}.
+• Nicht in der Analyse: highlight mode tint, shape "ellipse"/"poly", objects:[{track:[{t,x,y,w,h},…]}] mit selbst gemessenen Keyframes alle 0,25–0,5 s.
 • „Gesicht verpixeln“ → {"type":"blur","mode":"pixelate","amount":0.03,"start":…,"end":…,"objects":[{"track":[{"t":0,"x":0.5,"y":0.3,"w":0.18,"h":0.24},…]}]}
 • Titel → {"type":"text","text":"MEIN TRIP","x":0.5,"y":0.2,"size":0.08,"color":"#ffffff","font":"impact","stroke":true,"anim":"pop","out":"fade","start":0,"end":3}
 • Untertitel → auto_captions {} (optional {"style":"tiktok"}); einzelne Wörter → caption_words.
@@ -627,10 +632,14 @@ function wantAnalysis() {
   deliverInbox();
 }
 const ANALYZE_PROMPT = (v) => `[Automatische Video-Analyse – kein Auftrag vom Nutzer] Neues Video geladen: „${v.name}“, ${(v.duration || 0).toFixed(1)} s, ${v.width}×${v.height}.
-Rufe watch_video auf (ganzes Video) und analysiere es gründlich, damit du später jeden Wunsch sofort umsetzen kannst. Ändere NICHTS am Video.
-Antworte danach NUR mit einem JSON-Objekt (kein Text davor oder danach), Format:
-{"summary":"1–2 Sätze, was passiert","palette":["#hex"],"look":"Licht/Stimmung","scenes":[{"start":0,"end":5.5,"desc":"…","elements":[{"name":"Teppich","kind":"fläche|objekt|person|kleidung|text|tier|möbel","color":"blau (#2a4b8d)","where":"Boden, untere Bildhälfte","box":{"x":0.5,"y":0.8,"w":1,"h":0.4},"poly":[[0,0.6],[1,0.6],[1,1],[0,1]],"from":0,"to":5.5}]}]}
-Liste pro Szene wirklich ALLE sichtbaren Elemente – auch Hintergrund, Boden, Teppich, Wände, Fenster, Möbel, Kleidung, Gegenstände in Händen, Flaschen, Texte – jeweils mit Farbe und Position (normalisiert 0..1, x/y = Mitte). poly nur bei Flächen (6–12 Punkte). Zeiten in Sekunden.`;
+Ziel: Später soll JEDER Wunsch („mach X rot“, „verpixel Y“, „Emoji über Z“) in EINEM Schritt ohne erneutes Hinsehen gehen. Dafür misst du jetzt alles genau ein – Zeit spielt hier keine Rolle, der Nutzer wartet nicht. Ändere NICHTS am Video.
+1. watch_video (ganzes Video). 2. Für jedes Element, das sich bewegt oder bei dem die Lage unklar ist: get_frames mit times (alle 0,25–0,5 s, bei schnellen Dingen 0,1–0,2 s, width 640) und Position genau messen.
+Antworte danach NUR mit einem JSON-Objekt (kein Text davor oder danach):
+{"summary":"1–2 Sätze, was passiert","palette":["#hex"],"look":"Licht/Stimmung","scenes":[{"start":0,"end":5.5,"desc":"…","elements":[ELEMENT,…]}]}
+ELEMENT = {"name":"Flasche","aliases":["Glasflasche","Bier"],"kind":"objekt|fläche|person|gesicht|kleidung|text|tier|möbel|fahrzeug|schild","color":"grün (#1e7a32)","where":"auf dem Tisch","from":0,"to":5.5,
+  "track":[{"t":0,"x":0.30,"y":0.49,"w":0.03,"h":0.12},…]   ← Mitte + Größe (0..1), Keyframes von from bis to; bei Bewegung dicht, bei Stillstand Anfang+Ende
+  "polys":[{"t":0,"pts":[[x,y],…]},…]   ← Umriss (6–14 Punkte, eng an der Kante, gleiche Punktzahl in allen Keyframes) für JEDES Element, das man färben könnte (Gegenstände, Möbel, Kleidung, Flächen, Fahrzeuge); bei Bewegung mit denselben Zeitpunkten wie track}
+Liste pro Szene wirklich ALLE sichtbaren Elemente – Hintergrund, Boden, Teppich, Wände, Fenster, Möbel, Personen (+ Gesicht, Kopf, Kleidung einzeln), Gegenstände in Händen, Flaschen, Schilder, Nummernschilder, Texte. Koordinaten normalisiert, x/y = Mitte, y nach unten. Zeiten in Sekunden. Ein Element, das in mehreren Szenen vorkommt, steht in jeder Szene mit eigenem track.`;
 function runAnalysis() {
   const key = S.analysisPending; S.analysisPending = null;
   if (!key || !S.video || videoKey() !== key) return;
@@ -657,7 +666,92 @@ function runAnalysis() {
 // Vorwärmen: Claude schon starten, bevor die erste Nachricht kommt
 function warmAuto() { if (provider() === 'claude' && S.claude && !S.auto.proc && !S.listeners.length) { try { agentProc(); } catch {} } }
 function stopAuto() { const A = S.auto; if (A.turn) { A.turn.stopped = true; if (A.turn.abort) A.turn.abort.abort(); } if (A.proc) { try { A.proc.kill('SIGTERM'); } catch {} } }
+/* ───────── Sofort-Umfärben ohne KI-Wartezeit: „Mach den Teppich blau“ → Daten aus der Analyse ───────── */
+const COLORS = { rot: '#ff2020', blau: '#1e5bff', grün: '#1fbf4a', gruen: '#1fbf4a', gelb: '#ffd400', orange: '#ff8a00', lila: '#8a2be2', violett: '#8a2be2', pink: '#ff4fa3', rosa: '#ff8cc6', türkis: '#00c2c7', tuerkis: '#00c2c7', braun: '#7a4a21', gold: '#d4a017', golden: '#d4a017', hellblau: '#5ab4ff', dunkelblau: '#1a2f8a', hellgrün: '#7ddf64', dunkelgrün: '#0f6b2c', dunkelrot: '#8b0000', magenta: '#ff00a0', cyan: '#00e5ff' };
+const stem = (w) => w.toLowerCase().replace(/[^a-zäöüß0-9 ]/g, '').trim().replace(/(en|n|e|s)$/, '');
+function instantEdit(text) {
+  if (!S.video || !S.analysis || !S.analysis.data || !S.analysis.data.scenes) return null;
+  const q = String(text).toLowerCase().replace(/[.!?,]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const cw = Object.keys(COLORS).join('|');
+  const m = q.match(new RegExp(`^(?:bitte |kannst du |kannst du bitte )?(?:mach|mache|färb|färbe|faerbe|mal|male)(?: mal| bitte)? (?:den |die |das |dem |alle |jede |jeden |jedes )?(.+?) (?:in |komplett |ganz )?(${cw})(?: an| ein| um| machen| färben)?(?: bitte)?$`));
+  if (!m) return null;
+  const want = stem(m[1]), color = COLORS[m[2]];
+  if (!want || want.split(' ').length > 3) return null;
+  const objects = []; let from = Infinity, to = 0, label = m[1];
+  for (const sc of S.analysis.data.scenes) for (const el of sc.elements || []) {
+    const names = [el.name, ...(el.aliases || [])].filter(Boolean).map(stem);
+    if (!names.some((n) => n === want || n.split(' ').pop() === want)) continue;
+    const f = M.num(el.from, sc.start), tt = M.num(el.to, sc.end);
+    // Grenzen der Szene: Ebene nur dort sichtbar (sonst blitzt das Objekt nach einem Schnitt kurz an der alten Stelle auf)
+    const s0 = Math.max(M.num(sc.start, f), f), s1 = Math.min(M.num(sc.end, tt), tt);
+    if (Array.isArray(el.polys) && el.polys.length && el.polys.every((k) => Array.isArray(k.pts) && k.pts.length === el.polys[0].pts.length && k.pts.length >= 3)) objects.push({ shape: 'poly', s0, s1, track: el.polys.map((k) => ({ t: M.num(k.t, f), pts: k.pts })) });
+    else if (Array.isArray(el.track) && el.track.length) objects.push({ shape: 'ellipse', s0, s1, track: el.track.map((k) => ({ t: M.num(k.t, f), x: k.x, y: k.y, w: k.w, h: k.h })) });
+    else continue;
+    from = Math.min(from, f); to = Math.max(to, tt); label = el.name;
+  }
+  if (!objects.length) return null;
+  // Eine Ebene pro Szene (genau auf die Szene begrenzt)
+  const multi = objects.length > 1;
+  const layers = objects.map((o, k) => ({ type: 'highlight', name: `${label} ${m[2]}${multi ? ` (${k + 1})` : ''}`, mode: 'tint', color, alpha: 0.85, shape: o.shape, start: +o.s0.toFixed(2), end: +Math.min(S.video.duration || o.s1, o.s1).toFixed(2), objects: [{ track: o.track }] }));
+  return { layers, label, color: m[2], from, to };
+}
+// „ref“: Objekte über ihren Namen aus der Video-Analyse einsetzen – die KI muss keine Positionen abschreiben (viel schneller)
+function findElements(name) {
+  const want = stem(String(name || '')); if (!want || !S.analysis || !S.analysis.data) return [];
+  const out = [];
+  for (const sc of S.analysis.data.scenes || []) for (const el of sc.elements || []) {
+    const names = [el.name, ...(el.aliases || [])].filter(Boolean).map(stem);
+    if (names.some((n) => n === want || n.split(' ').pop() === want || n.includes(want))) out.push({ el, sc });
+  }
+  return out;
+}
+function resolveRefs(layer) {
+  if (!layer || typeof layer !== 'object') return;
+  const pick = (el, sc, poly) => {
+    const f = M.num(el.from, sc.start), from = Math.max(M.num(sc.start, f), f), to = Math.min(M.num(sc.end, M.num(el.to, sc.end)), M.num(el.to, sc.end));
+    if (poly && Array.isArray(el.polys) && el.polys.length) return { from, to, track: el.polys.map((k) => ({ t: M.num(k.t, f), pts: k.pts })) };
+    if (Array.isArray(el.track) && el.track.length) return { from, to, track: el.track.map((k) => ({ t: M.num(k.t, f), x: k.x, y: k.y, w: k.w, h: k.h })) };
+    return null;
+  };
+  if (Array.isArray(layer.objects)) {
+    const objs = [];
+    for (const o of layer.objects) {
+      const ref = o && (o.ref || o.element);
+      if (!ref || (o.track && o.track.length)) { objs.push(o); continue; }
+      const hits = findElements(ref);
+      if (!hits.length) throw new Error(`„${ref}“ steht nicht in der Video-Analyse – Positionen bitte selbst mit get_frames messen und track angeben.`);
+      for (const { el, sc } of hits) { const r = pick(el, sc, layer.shape === 'poly'); if (r) { const { ref: _r, element: _e, ...rest } = o; objs.push({ ...rest, ...r }); } }
+    }
+    layer.objects = objs;
+    if (layer.shape === 'poly' && objs.some((o) => o.track && o.track[0] && !o.track[0].pts)) layer.shape = 'ellipse';
+  }
+  // follow: Text/Sticker hängt sich an ein Objekt (z. B. Emoji über dem Kopf)
+  if (layer.follow && (layer.follow.ref || typeof layer.follow === 'string') && !(layer.track && layer.track.length)) {
+    const fo = typeof layer.follow === 'string' ? { ref: layer.follow } : layer.follow;
+    const hits = findElements(fo.ref);
+    if (!hits.length) throw new Error(`„${fo.ref}“ steht nicht in der Video-Analyse.`);
+    const anchor = fo.anchor || 'top', dx = M.num(fo.dx, 0), dy = M.num(fo.dy, anchor === 'top' ? -0.04 : anchor === 'bottom' ? 0.04 : 0);
+    const tr = [];
+    for (const { el, sc } of hits) { const r = pick(el, sc, false); if (r) for (const k of r.track) tr.push({ t: k.t, x: k.x + dx, y: (anchor === 'top' ? k.y - (k.h || 0) / 2 : anchor === 'bottom' ? k.y + (k.h || 0) / 2 : k.y) + dy }); }
+    tr.sort((a, b) => a.t - b.t);
+    if (tr.length) { layer.track = tr; if (layer.start == null) layer.start = tr[0].t; if (layer.end == null) layer.end = tr[tr.length - 1].t; layer.x = tr[0].x; layer.y = tr[0].y; }
+    delete layer.follow;
+  }
+}
 function userMessage(text) {
+  const ie = !S.auto.turn && !S.inbox.length ? instantEdit(text) : null;
+  if (ie) {
+    const t0 = performance.now();
+    const m = pushChat({ role: 'user', text: String(text).slice(0, 4000), status: 'done' });
+    (async () => {
+      for (const layer of ie.layers) await callTool('add_layer', { layer }, 'Vibeedit');
+      const ms = performance.now() - t0;
+      pushChat({ role: 'ai', agent: 'Vibeedit', status: 'done', text: `✅ ${ie.label} ist jetzt ${ie.color} (${ie.from.toFixed(1)}–${ie.to.toFixed(1)} s) – aus der Video-Analyse, ⚡ ${fmtMs(ms)}. Sitzt etwas nicht, sag z. B. „die Flasche passt bei 5 s nicht“.` });
+      (S.notes = S.notes || []).push(`${ie.label} wurde (vom Nutzer per Sofort-Befehl) ${ie.color} eingefärbt.`);
+      log(`Sofort-Umfärben „${text}“ in ${Math.round(ms)} ms`);
+    })().catch((e) => { log('Sofort-Umfärben fehlgeschlagen: ' + e.message); S.inbox.push(m); deliverInbox(); });
+    return m;
+  }
   const m = pushChat({ role: 'user', text: String(text).slice(0, 4000), status: 'queued' });
   S.inbox.push(m);
   deliverInbox();
@@ -1206,6 +1300,7 @@ async function callTool(name, args = {}, agentName) {
         return { content: [text(JSON.stringify({ video: publicVideo(), project: S.project }))] };
       case 'add_layer': {
         if (!args.layer || typeof args.layer !== 'object') throw new Error('layer fehlt.');
+        resolveRefs(args.layer);
         if (args.layer.type && !M.TYPES[args.layer.type]) throw new Error(`Unbekannter Typ „${args.layer.type}“. Erlaubt: ${Object.keys(M.TYPES).join(', ')}`);
         const L = M.normalizeLayer(args.layer, S.video && S.video.duration);
         if (S.project.layers.some((l) => l.id === L.id)) L.id = M.uid(L.type);

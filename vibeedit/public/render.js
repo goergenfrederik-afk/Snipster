@@ -563,7 +563,9 @@
         if (!active(L, t) || L.type === 'zoom' || TYPES[L.type].space !== space || (filterFn && !filterFn(L))) continue;
         const fn = space === 'effect' ? drawEffect : DRAW[L.type]; if (!fn) continue;
         c.save(); c.globalAlpha = layerAlpha(L, t, space === 'effect' ? 0.15 : 0);
-        try { fn(c, L, t, W, H, src, project, opts); } catch (e) { if (opts.onError) opts.onError(L, e); }
+        // Objekte mit eigener Zeitspanne (from/to, z. B. eine Szene) nur darin zeigen
+        const LL = Array.isArray(L.objects) && L.objects.some((o) => o && (o.from != null || o.to != null)) ? { ...L, objects: L.objects.filter((o) => (o.from == null || t >= o.from) && (o.to == null || t < o.to)) } : L;
+        try { fn(c, LL, t, W, H, src, project, opts); } catch (e) { if (opts.onError) opts.onError(L, e); }
         c.restore();
       }
     };
