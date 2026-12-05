@@ -1,14 +1,19 @@
 {
   "name": "vibeedit",
-  "version": "2.2.1",
+  "version": "2.2.2",
   "description": "Vibeedit – KI-Video-Editor mit Live-Vorschau. Gesteuert von Claude oder Codex über MCP.",
   "private": true,
-  "bin": { "vibeedit-mcp": "mcp.js" },
+  "bin": {
+    "vibeedit-mcp": "mcp.js"
+  },
   "scripts": {
     "start": "node server.js",
     "setup": "node setup.js",
     "mcp": "node mcp.js",
-    "desktop": "node desktop.js"
+    "desktop": "node desktop.js",
+    "login": "node login.js"
   },
-  "engines": { "node": ">=18" }
+  "engines": {
+    "node": ">=18"
+  }
 }

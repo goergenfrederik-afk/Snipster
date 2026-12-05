@@ -71,4 +71,11 @@ const wh = ['whisper-cli', '/opt/homebrew/bin/whisper-cli', '/usr/local/bin/whis
 if (wh) ok('whisper.cpp gefunden → Auto-Untertitel aus dem Ton (lokal)');
 else info('Auto-Untertitel (optional): brew install whisper-cpp   – das Sprachmodell lädt Vibeedit beim ersten Mal selbst');
 
+// 7) Claude für den Vibeedit-Chat dauerhaft anmelden
+const tokFile = path.join(process.env.VIBEEDIT_HOME || path.join(os.homedir(), '.vibeedit'), 'claude-token');
+if (!DRY && has('claude') && !fs.existsSync(tokFile) && process.stdin.isTTY) {
+  console.log('\n  Jetzt noch Claude für den Vibeedit-Chat anmelden (einmalig):');
+  require('child_process').spawnSync(NODE, [path.join(__dirname, 'login.js')], { stdio: 'inherit' });
+} else if (fs.existsSync(tokFile)) ok('Claude ist für den Vibeedit-Chat angemeldet');
+
 console.log(`\nFertig${DRY ? ' (Probelauf, nichts geändert)' : ''}! Öffne Vibeedit per Doppelklick auf dem Schreibtisch (oder  npm start).\nDann tippst oder sprichst du im Vibeedit-Chat – Claude Code antwortet automatisch (einmal im Terminal  claude  eingeben und anmelden).\n`);

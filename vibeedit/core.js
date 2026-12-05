@@ -220,6 +220,9 @@ function detectClaude() {
 }
 const AUTO_SYS = `Du bist die KI im Video-Editor Vibeedit. Der Nutzer schreibt oder spricht im Vibeedit-Fenster; jede Nachricht kommt von dort. Begrüßungen, Smalltalk und Fragen beantwortest du sofort und kurz, OHNE Tools. Für Änderungen am Video nutzt du ausschließlich die Vibeedit-Tools (mcp__vibeedit__*) – möglichst wenige, gezielte Aufrufe; get_frames nur, wenn du das Bild wirklich sehen musst. Nutze NICHT wait_for_user_request und NICHT reply_to_user – deine Textantwort erscheint automatisch im Chat. Bei längeren Aufträgen report_progress (Prozent). Antworte immer kurz auf Deutsch (1–2 Sätze); nach Änderungen mit Zeitangabe aus den Tool-Antworten, z. B. „Fertig – Vorschau in 0,03 s aktualisiert.“ Stelle keine Rückfragen, wenn eine sinnvolle Annahme möglich ist.\n\n` + INSTRUCTIONS;
 const log = (m) => console.log('[vibeedit] ' + m);
+const TOKEN_FILE = path.join(HOME, 'claude-token');
+const AUTH_HELP = 'Claude Code ist auf diesem Mac nicht (mehr) angemeldet. Einmalig im Terminal eingeben:  cd ~/Vibeedit && npm run login  – danach antwortet Claude hier wieder automatisch.';
+const isAuthErr = (t) => /authenticat|oauth|401|log ?in|credential|api key|invalid.*token/i.test(String(t || ''));
 const AUTO_MODEL = process.env.VIBEEDIT_MODEL || 'sonnet';
 // Claude Code läuft dauerhaft im Hintergrund (ein Prozess, Nachrichten per stdin) → kein Kaltstart pro Nachricht.
 function agentProc() {
@@ -235,6 +238,8 @@ function agentProc() {
     '--system-prompt', AUTO_SYS, '--tools', '', '--setting-sources', '', '--disable-slash-commands',
     '--strict-mcp-config', '--mcp-config', cfg, ...(A.session ? ['--resume', A.session] : []), '--allowedTools', ...tools];
   const env = { ...process.env, PATH: [path.dirname(process.execPath), path.dirname(S.claude), '/opt/homebrew/bin', '/usr/local/bin', process.env.PATH || '/usr/bin:/bin'].join(':') };
+  // Langlebiger Login-Token aus „npm run login“ (claude setup-token) – zuverlässiger als die normale Anmeldung im Hintergrund
+  try { const tok = fs.readFileSync(TOKEN_FILE, 'utf8').trim(); if (tok) env.CLAUDE_CODE_OAUTH_TOKEN = tok; } catch {}
   const proc = spawn(S.claude, args, { cwd: AGENT_DIR, env, stdio: ['pipe', 'pipe', 'pipe'] });
   A.proc = proc; A.err = ''; A.resumed = !!A.session;
   let out = '';
@@ -252,7 +257,12 @@ function agentProc() {
           if (c.type === 'tool_use') { t.tools++; bumpJob('Claude Code', TOOL_VERB[String(c.name).replace('mcp__vibeedit__', '')] || 'Arbeitet…'); }
         }
       }
-      if (ev.type === 'result') finishTurn(ev.result != null ? String(ev.result) : t.lastText, !!ev.is_error);
+      if (ev.type === 'result') {
+        const r = ev.result != null ? String(ev.result) : t.lastText;
+        // Anmeldefehler: verständlich erklären und Prozess beenden, damit der nächste Versuch neue Zugangsdaten liest
+        if (ev.is_error && isAuthErr(r)) { finishTurn(AUTH_HELP, true); try { proc.kill('SIGTERM'); } catch {} }
+        else finishTurn(r, !!ev.is_error);
+      }
     }
   });
   proc.stderr.on('data', (d) => { A.err += d; if (A.err.length > 20000) A.err = A.err.slice(-10000); });
@@ -265,7 +275,7 @@ function agentProc() {
     if (A.resumed && !t.retried && !t.first && /session|conversation/i.test(e) && /not found|no conversation|invalid/i.test(e)) { A.session = null; t.retried = true; return sendTurn(t); }
     if (t.stopped) return finishTurn('Abgebrochen.', false);
     const tail = e.split('\n').slice(-3).join(' ').slice(0, 300);
-    finishTurn(/login|log in|auth|credential|401/i.test(tail) ? 'Claude Code ist nicht angemeldet. Öffne einmal das Terminal, tippe  claude  und melde dich an – danach klappt es hier automatisch.' : `Claude konnte die Anfrage nicht bearbeiten${tail ? ': ' + tail : '.'}`, true);
+    finishTurn(isAuthErr(tail) ? AUTH_HELP : `Claude konnte die Anfrage nicht bearbeiten${tail ? ': ' + tail : '.'}`, true);
   };
   proc.on('error', (e) => { A.err += e.message; gone(); });
   proc.on('close', gone);
@@ -936,6 +946,7 @@ function createServer(TOKEN) {
           case '/api/ui/autocaptions': { const b = await readJson(req); return json(res, 200, await callTool('auto_captions', b, 'Du')); }
           case '/api/ui/stop': { stopAuto(); return json(res, 200, {}); }
           case '/api/ui/newchat': { stopAuto(); S.auto.session = null; setTimeout(warmAuto, 800); S.chat = []; S.inbox = []; broadcast('chat-reset', {}); broadcast('live', liveInfo()); return json(res, 200, {}); }
+          case '/api/admin/agent-reload': { stopAuto(); setTimeout(warmAuto, 800); return json(res, 200, { ok: true }); }
           case '/api/admin/shutdown': { json(res, 200, { ok: true }); setTimeout(() => process.exit(0), 100); return; }
           case '/api/ui/playhead': { const b = await readJson(req); S.playhead = +b.t; return json(res, 200, {}); }
           case '/api/agent/hello': { const b = await readJson(req); const a = agentEntry(b.agent); if (b.bye) a.lastSeen = 0; broadcast('agents', agentList()); broadcast('live', liveInfo()); return json(res, 200, { ok: true }); }
