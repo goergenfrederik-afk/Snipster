@@ -78,4 +78,4 @@ if (!DRY && has('claude') && !fs.existsSync(tokFile) && process.stdin.isTTY) {
   require('child_process').spawnSync(NODE, [path.join(__dirname, 'login.js')], { stdio: 'inherit' });
 } else if (fs.existsSync(tokFile)) ok('Claude ist für den Vibeedit-Chat angemeldet');
 
-console.log(`\nFertig${DRY ? ' (Probelauf, nichts geändert)' : ''}! Öffne Vibeedit per Doppelklick auf dem Schreibtisch (oder  npm start).\nDann tippst oder sprichst du im Vibeedit-Chat – Claude Code antwortet automatisch (einmal im Terminal  claude  eingeben und anmelden).\n`);
+console.log(`\nFertig${DRY ? ' (Probelauf, nichts geändert)' : ''}! Öffne Vibeedit per Doppelklick auf dem Schreibtisch (oder  npm start).\nDann tippst oder sprichst du im Vibeedit-Chat – Claude antwortet automatisch. (Falls Claude „nicht angemeldet“ meldet:  npm run login)\n`);
