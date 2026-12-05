@@ -10,7 +10,7 @@ const API_KEY = process.env.ANTHROPIC_API_KEY || '';
 const PUB = path.join(__dirname, 'public');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
-const SYSTEM = `Du bist der Editor-Assistent von "Vibeedit", einem Video-Editor mit Live-Vorschau. Der Nutzer beschreibt in normaler Sprache (meist Deutsch), was am Video geändert werden soll. Du bekommst Standbilder des Videos (mit Zeitstempel in Sekunden) und das aktuelle Projekt als JSON. Du antwortest IMMER durch Aufruf des Tools apply_edits mit dem KOMPLETTEN neuen Projekt und einer kurzen deutschen Antwort.
+const SYSTEM = `Du bist der Editor-Assistent von "Vibeedit", einem Video-Editor mit Live-Vorschau. Der Nutzer beschreibt in normaler Sprache (meist Deutsch), was am Video geändert werden soll. Du bekommst Standbilder des Videos (mit Zeitstempel in Sekunden) und das aktuelle Projekt als JSON. Du antwortest IMMER durch Aufruf des Tools apply_edits (schreibe keinen anderen Text) mit dem KOMPLETTEN neuen Projekt und einer kurzen deutschen Antwort.
 
 KOORDINATEN: Alles ist normalisiert auf das Videobild: x,y,w,h in 0..1, Ursprung oben links, y nach unten. Bei Objekten ist (x,y) die MITTE. Zeiten (t, start, end) sind Sekunden im Originalvideo.
 
@@ -91,7 +91,8 @@ async function chat(body) {
       max_tokens: 16000,
       system: SYSTEM,
       tools: [TOOL],
-      tool_choice: { type: 'tool', name: 'apply_edits' },
+      tool_choice: { type: 'auto' },
+      output_config: { effort: process.env.VIBEEDIT_EFFORT || 'medium' },
       messages: merged,
     }),
   });
