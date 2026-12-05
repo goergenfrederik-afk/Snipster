@@ -4,490 +4,90 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Vibeedit</title>
-<style>
-:root{--bg:#0e0e11;--panel:#17171c;--panel2:#1f1f26;--line:#2a2a33;--txt:#f2f2f5;--dim:#8b8b99;--acc:#7c5cff;--acc2:#a78bfa;--ok:#2ecc71;--err:#ff5d5d}
-*{box-sizing:border-box}
-html,body{height:100%;margin:0}
-body{background:var(--bg);color:var(--txt);font:14px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;display:grid;grid-template-rows:48px 1fr;overflow:hidden}
-header{display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid var(--line)}
-header h1{font-size:16px;margin:0;letter-spacing:-.01em}
-header h1 span{color:var(--acc2)}
-.sp{flex:1}
-button{font:inherit;color:var(--txt);background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 12px;cursor:pointer}
-button:hover:not(:disabled){border-color:#444452}
-button:disabled{opacity:.4;cursor:default}
-button.pri{background:var(--acc);border-color:var(--acc)}
-button.pri:hover:not(:disabled){background:#8d70ff}
-main{display:grid;grid-template-columns:1fr 380px;min-height:0}
-.left{display:grid;grid-template-rows:1fr auto;min-height:0;min-width:0}
-.stagewrap{position:relative;display:flex;align-items:center;justify-content:center;padding:14px;min-height:0;background:radial-gradient(circle at 50% 40%,#1a1a22,#0b0b0e)}
-canvas#stage{max-width:100%;max-height:100%;background:#000;border-radius:10px;box-shadow:0 10px 40px #0008}
-#drop{position:absolute;inset:14px;border:2px dashed #3a3a48;border-radius:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:var(--dim);text-align:center;background:#0e0e11ee}
-#drop.over{border-color:var(--acc);color:var(--txt)}
-#drop b{font-size:18px;color:var(--txt)}
-.bar{border-top:1px solid var(--line);background:var(--panel);padding:10px 14px 12px}
-.ctrl{display:flex;align-items:center;gap:10px;margin-bottom:8px}
-.time{font-variant-numeric:tabular-nums;color:var(--dim);min-width:110px}
-#tl{position:relative;user-select:none;cursor:pointer}
-#scrub{position:relative;height:22px;background:var(--panel2);border-radius:6px}
-#scrub .trim{position:absolute;top:0;bottom:0;background:#7c5cff22;border-left:2px solid var(--acc);border-right:2px solid var(--acc)}
-#head{position:absolute;top:-4px;bottom:-4px;width:2px;background:#fff;pointer-events:none;z-index:3}
-#rows{margin-top:6px;max-height:130px;overflow:auto}
-.row{display:flex;align-items:center;height:22px;margin-bottom:3px}
-.row .track{position:relative;flex:1;height:100%;background:#ffffff08;border-radius:4px}
-.row .seg{position:absolute;top:2px;bottom:2px;border-radius:4px;background:var(--acc);opacity:.85;overflow:hidden;white-space:nowrap;font-size:11px;padding:0 6px;line-height:18px}
-.row .seg.off{opacity:.3}
-.row .del{position:absolute;right:2px;top:0;z-index:2;background:none;border:none;color:#fffa;padding:0 6px;font-size:13px;line-height:22px}
-.right{border-left:1px solid var(--line);background:var(--panel);display:grid;grid-template-rows:1fr auto;min-height:0}
-#log{overflow:auto;padding:14px;display:flex;flex-direction:column;gap:10px}
-.msg{max-width:92%;padding:8px 12px;border-radius:12px;white-space:pre-wrap;word-wrap:break-word}
-.msg.u{align-self:flex-end;background:var(--acc)}
-.msg.a{align-self:flex-start;background:var(--panel2)}
-.msg.e{align-self:flex-start;background:#3a1a1a;color:#ffb0b0}
-.msg.sys{align-self:center;color:var(--dim);font-size:12px;text-align:center}
-.chips{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 10px}
-.chips button{font-size:12px;padding:4px 10px;border-radius:99px;color:var(--acc2)}
-.in{display:flex;gap:8px;padding:12px 14px;border-top:1px solid var(--line)}
-.in textarea{flex:1;resize:none;height:44px;font:inherit;color:var(--txt);background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;outline:none}
-.in textarea:focus{border-color:var(--acc)}
-.dots span{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--dim);margin:0 2px;animation:b 1s infinite}
-.dots span:nth-child(2){animation-delay:.15s}.dots span:nth-child(3){animation-delay:.3s}
-@keyframes b{0%,60%,100%{opacity:.3}30%{opacity:1}}
-#prog{position:absolute;left:14px;right:14px;bottom:14px;height:4px;background:#0006;border-radius:3px;display:none}
-#prog i{display:block;height:100%;width:0;background:var(--acc);border-radius:3px}
-#badge{position:absolute;top:22px;left:22px;background:#d22;color:#fff;border-radius:6px;padding:3px 9px;font-size:12px;display:none}
-@media(max-width:860px){main{grid-template-columns:1fr}.right{display:none}}
-</style>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%237c5cff'/><stop offset='1' stop-color='%23ff5ca8'/></linearGradient></defs><rect width='32' height='32' rx='8' fill='url(%23g)'/><path d='M12 9l11 7-11 7z' fill='white'/></svg>">
+<link rel="stylesheet" href="style.css">
+<script>window.VE_TOKEN = '__VE_TOKEN__';</script>
 </head>
 <body>
-<header>
-  <h1>Vibe<span>edit</span></h1>
-  <span id="status" style="color:var(--dim);font-size:12px"></span>
-  <div class="sp"></div>
-  <button id="bUndo" disabled title="⌘Z">↩︎ Zurück</button>
-  <button id="bRedo" disabled title="⇧⌘Z">↪︎ Vor</button>
-  <button id="bOpen">Video öffnen…</button>
-  <button id="bExport" class="pri" disabled>Exportieren</button>
-  <input id="file" type="file" accept="video/*" hidden>
+<header class="top">
+  <div class="brand"><div class="logo"><svg viewBox="0 0 32 32"><path d="M12 9l11 7-11 7z" fill="#fff"/></svg></div><span>Vibe<b>edit</b></span></div>
+  <div class="docname" id="docname"><span class="muted">Kein Video</span></div>
+  <div class="grow"></div>
+  <div class="speedchip" id="speedchip" title="Durchschnittliche Zeit, bis eine KI-Änderung in der Vorschau sichtbar ist">⚡ <b id="avgms">–</b> <span class="muted">bis Vorschau</span></div>
+  <div class="agents" id="agents"></div>
+  <div class="sep"></div>
+  <button class="icon" id="bUndo" title="Rückgängig (⌘Z)" disabled><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 010 10h-3"/></svg></button>
+  <button class="icon" id="bRedo" title="Wiederholen (⇧⌘Z)" disabled><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 000 10h3"/></svg></button>
+  <button class="ghost" id="bOpen">Öffnen</button>
+  <button class="primary" id="bExport" disabled><span id="exportLabel">Exportieren</span><i id="exportBar"></i></button>
+  <input type="file" id="file" accept="video/*" hidden>
 </header>
-<main>
-  <section class="left">
-    <div class="stagewrap">
-      <canvas id="stage" width="576" height="1024"></canvas>
-      <div id="badge">● REC</div>
-      <div id="prog"><i></i></div>
-      <div id="drop"><b>Video hierher ziehen</b><span>oder auf „Video öffnen…“ klicken. Das Video bleibt auf deinem Mac.</span></div>
+
+<main class="app">
+  <!-- Links: Ebenen + Inspector -->
+  <aside class="panel left">
+    <div class="phead"><span>Ebenen</span><div class="grow"></div>
+      <div class="menu"><button class="mini" id="bAdd" disabled>＋ Neu</button><div class="dropdown" id="addMenu"></div></div>
     </div>
-    <div class="bar">
-      <div class="ctrl">
-        <button id="bPlay" disabled>▶︎</button>
-        <span class="time" id="time">0:00.0 / 0:00.0</span>
-        <div class="sp"></div>
-        <button id="bDemo" disabled title="Zeigt Beispiel-Ebenen ohne KI">Demo-Ebenen</button>
+    <div class="layers" id="layers"><div class="empty-small">Noch keine Ebenen.<br>Sag Claude, was du willst – oder klick „＋ Neu“.</div></div>
+    <div class="phead sub"><span id="inspTitle">Look &amp; Tempo</span></div>
+    <div class="inspector" id="inspector"></div>
+  </aside>
+
+  <!-- Mitte: Viewer -->
+  <section class="viewer">
+    <div class="stage" id="stage">
+      <canvas id="canvas" width="1280" height="720"></canvas>
+      <div class="hud tl"><span class="tc" id="hudTc">00:00.00</span></div>
+      <div class="hud tr" id="working"><span class="spin"></span><span id="workingText">Claude arbeitet…</span></div>
+      <div class="toasts" id="toasts"></div>
+      <div class="empty" id="empty">
+        <div class="empty-card">
+          <div class="empty-icon"><svg viewBox="0 0 24 24"><path d="M4 7a2 2 0 012-2h9a2 2 0 012 2v10a2 2 0 01-2 2H6a2 2 0 01-2-2z"/><path d="M17 10l4-2v8l-4-2"/></svg></div>
+          <h2>Video hierher ziehen</h2>
+          <p>oder <a href="#" id="pick">Datei auswählen</a> · Dein Video bleibt auf deinem Mac.</p>
+          <div class="or">oder sag deiner KI</div>
+          <div class="say">„Öffne <i>~/Movies/clip.mp4</i> in Vibeedit und markiere alle Autos rot“</div>
+        </div>
       </div>
-      <div id="tl"><div id="scrub"><div class="trim" id="trim"></div></div><div id="head"></div><div id="rows"></div></div>
+      <div class="dropping" id="dropping">Loslassen zum Öffnen</div>
+    </div>
+    <div class="transport">
+      <button class="icon" id="bStart" title="Zum Anfang (Home)"><svg viewBox="0 0 24 24"><path d="M6 5v14"/><path d="M19 5l-9 7 9 7z" class="fill"/></svg></button>
+      <button class="icon" id="bBack" title="Ein Frame zurück (←)"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+      <button class="play" id="bPlay" title="Abspielen (Leertaste)" disabled><svg viewBox="0 0 24 24" id="playIcon"><path d="M8 5l11 7-11 7z" class="fill"/></svg></button>
+      <button class="icon" id="bFwd" title="Ein Frame vor (→)"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+      <div class="time"><b id="tNow">00:00.00</b><span class="muted"> / <span id="tDur">00:00.00</span></span></div>
+      <div class="grow"></div>
+      <span class="pill" id="speedPill" hidden></span>
+      <button class="icon toggle on" id="bLoop" title="Schleife"><svg viewBox="0 0 24 24"><path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 014-4h12"/><path d="M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 01-4 4H4"/></svg></button>
+      <button class="icon" id="bMute" title="Ton an/aus"><svg viewBox="0 0 24 24" id="muteIcon"><path d="M11 5L6 9H3v6h3l5 4z" class="fill"/><path d="M16 9a4 4 0 010 6M19 6a8 8 0 010 12"/></svg></button>
+      <button class="icon" id="bFull" title="Vollbild"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
     </div>
   </section>
-  <aside class="right">
-    <div id="log"><div class="msg sys">Lade ein Video und sag mir, was ich ändern soll.<br>Die Vorschau aktualisiert sich live.</div></div>
-    <div>
-      <div class="chips" id="chips"></div>
-      <div class="in"><textarea id="prompt" placeholder="z.B. „Markiere alle Autos in Rot“" disabled></textarea><button id="bSend" class="pri" disabled>Senden</button></div>
+
+  <!-- Rechts: Aktivität / Verbinden / Ideen -->
+  <aside class="panel right">
+    <div class="tabs"><button class="tab on" data-tab="activity">Aktivität</button><button class="tab" data-tab="connect">KI verbinden</button><button class="tab" data-tab="ideas">Ideen</button></div>
+    <div class="tabbody on" id="tab-activity">
+      <div class="statrow"><div><b id="stEdits">0</b><span>Bearbeitungen</span></div><div><b id="stAvg">–</b><span>Ø bis Vorschau</span></div><div><b id="stLast">–</b><span>Letzter Auftrag</span></div></div>
+      <div class="feed" id="feed"><div class="empty-small">Hier siehst du live, was Claude oder Codex an deinem Video macht – und wie schnell.</div></div>
     </div>
+    <div class="tabbody" id="tab-connect"></div>
+    <div class="tabbody" id="tab-ideas"></div>
   </aside>
+
+  <!-- Unten: Timeline -->
+  <section class="timeline" id="timeline">
+    <div class="tl-ruler" id="ruler"></div>
+    <div class="tl-film" id="film"><canvas id="filmCanvas"></canvas><div class="trim-shade l" id="shadeL"></div><div class="trim-shade r" id="shadeR"></div><div class="trim-h l" id="trimL" title="Anfang zuschneiden"></div><div class="trim-h r" id="trimR" title="Ende zuschneiden"></div></div>
+    <div class="tl-tracks" id="tracks"></div>
+    <div class="playhead" id="playhead"><i></i></div>
+  </section>
 </main>
 
-<script>
-'use strict';
-/* ───────── Zustand ───────── */
-const $ = (id) => document.getElementById(id);
-const video = document.createElement('video');
-video.playsInline = true; video.preload = 'auto';
-const canvas = $('stage'), ctx = canvas.getContext('2d');
-const DEFAULT = () => ({ filter: { brightness: 1, contrast: 1, saturate: 1, blur: 0, grayscale: 0, sepia: 0, hue: 0 }, speed: 1, trim: { start: 0, end: null }, layers: [] });
-let project = DEFAULT();
-let undo = [], redo = [];
-let hasVideo = false, busy = false, exporting = false;
-let history = [];
-let selected = null;
-
-/* ───────── Hilfsfunktionen ───────── */
-const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-const num = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
-const lerp = (a, b, f) => a + (b - a) * f;
-const fmt = (t) => { t = Math.max(0, t || 0); const m = Math.floor(t / 60); return m + ':' + (t - m * 60).toFixed(1).padStart(4, '0'); };
-const dur = () => (isFinite(video.duration) ? video.duration : 0);
-const trimEnd = () => (project.trim.end == null ? dur() : Math.min(project.trim.end, dur()));
-
-function sampleTrack(track, t, keys) {
-  if (!track || !track.length) return null;
-  const first = track[0], last = track[track.length - 1];
-  if (t < first.t - 0.25 || t > last.t + 0.25) return null;
-  if (t <= first.t) return { ...first };
-  if (t >= last.t) return { ...last };
-  let i = 0; while (i < track.length - 2 && track[i + 1].t < t) i++;
-  const a = track[i], b = track[i + 1], f = (t - a.t) / Math.max(1e-6, b.t - a.t), o = { t };
-  for (const k of keys) { const av = a[k] ?? b[k], bv = b[k] ?? a[k]; if (av != null) o[k] = lerp(av, bv, f); }
-  return o;
-}
-
-/* Projekt säubern (KI-Ausgaben sind nicht immer perfekt) */
-function normalize(p) {
-  const out = DEFAULT();
-  if (p && typeof p === 'object') {
-    Object.assign(out.filter, p.filter || {});
-    out.speed = clamp(num(p.speed, 1), 0.25, 4);
-    out.trim = { start: Math.max(0, num(p.trim?.start, 0)), end: p.trim?.end == null ? null : num(p.trim.end, null) };
-    const sortT = (tr) => (Array.isArray(tr) ? tr.filter((k) => k && isFinite(k.t)).sort((a, b) => a.t - b.t) : []);
-    out.layers = (Array.isArray(p.layers) ? p.layers : []).filter((l) => l && typeof l === 'object').map((l, i) => {
-      l = { ...l };
-      l.id = l.id || 'l' + Date.now().toString(36) + i;
-      l.name = l.name || l.type || 'Ebene';
-      l.start = num(l.start, 0); l.end = num(l.end, dur() || 1e9);
-      if (l.track) l.track = sortT(l.track);
-      if (Array.isArray(l.objects)) l.objects = l.objects.map((o) => ({ ...o, track: sortT(o.track) }));
-      if (Array.isArray(l.dots)) l.dots = l.dots.map((o) => ({ ...o, track: sortT(o.track) }));
-      return l;
-    });
-  }
-  return out;
-}
-
-/* ───────── Rendering ───────── */
-function rr(c, x, y, w, h, r) { c.beginPath(); c.roundRect ? c.roundRect(x, y, w, h, r) : c.rect(x, y, w, h); }
-
-function drawText(c, L, t, W, H) {
-  let x = num(L.x, .5), y = num(L.y, .5);
-  if (L.track?.length) { const s = sampleTrack(L.track, t, ['x', 'y']); if (s) { x = s.x; y = s.y; } }
-  const size = num(L.size, .04) * H;
-  let pop = clamp((t - L.start) / 0.25, 0, 1); pop = 0.7 + 0.3 * (1 - Math.pow(1 - pop, 3));
-  c.save(); c.translate(x * W, y * H); c.scale(pop, pop);
-  c.font = `${L.weight || 800} ${size}px -apple-system,"SF Pro Display",system-ui,sans-serif`;
-  c.textAlign = 'center'; c.textBaseline = 'middle';
-  const lines = String(L.text ?? '').split('\n'), lh = size * 1.2;
-  const w = Math.max(...lines.map((s) => c.measureText(s).width));
-  if (L.bg) { c.fillStyle = L.bg; rr(c, -w / 2 - size * .5, -lines.length * lh / 2 - size * .25, w + size, lines.length * lh + size * .5, size * .45); c.fill(); }
-  lines.forEach((s, i) => {
-    const yy = (i - (lines.length - 1) / 2) * lh;
-    if (L.stroke || !L.bg) { c.lineWidth = size * .18; c.strokeStyle = L.stroke || '#000a'; c.lineJoin = 'round'; c.strokeText(s, 0, yy); }
-    c.fillStyle = L.color || '#fff'; c.fillText(s, 0, yy);
-  });
-  c.restore();
-}
-
-function drawHighlight(c, L, t, W, H) {
-  const col = L.color || '#ff2d2d', alpha = num(L.alpha, .45), shape = L.shape || 'box';
-  for (const o of L.objects || []) {
-    const s = sampleTrack(o.track, t, ['x', 'y', 'w', 'h']); if (!s) continue;
-    const w = Math.max(0.01, num(s.w, .06)) * W, h = Math.max(0.01, num(s.h, .06)) * H, x = s.x * W - w / 2, y = s.y * H - h / 2;
-    c.save();
-    c.fillStyle = col; c.strokeStyle = col; c.lineWidth = Math.max(2, H * .003);
-    if (shape === 'ellipse') { c.beginPath(); c.ellipse(s.x * W, s.y * H, w / 2, h / 2, 0, 0, 7); }
-    else rr(c, x, y, w, h, Math.min(w, h) * .25);
-    if (shape !== 'outline') { c.globalAlpha = alpha; c.fill(); c.globalAlpha = .95; c.stroke(); }
-    else { c.globalAlpha = .95; c.lineWidth = Math.max(3, H * .004); c.shadowColor = col; c.shadowBlur = 8; c.stroke(); }
-    c.restore();
-    if (o.label) { c.save(); c.font = `700 ${H * .018}px system-ui`; c.fillStyle = '#fff'; c.strokeStyle = '#000b'; c.lineWidth = 3; c.textAlign = 'center'; c.strokeText(o.label, s.x * W, y - 4); c.fillText(o.label, s.x * W, y - 4); c.restore(); }
-  }
-}
-
-function drawLine(c, L, t, W, H) {
-  const s = sampleTrack(L.track, t, ['x1', 'y1', 'x2', 'y2']); if (!s) return;
-  const x1 = s.x1 * W, y1 = s.y1 * H, x2 = s.x2 * W, y2 = s.y2 * H, lw = Math.max(2, num(L.width, .004) * H);
-  c.save(); c.strokeStyle = c.fillStyle = L.color || '#ffd400'; c.lineWidth = lw; c.lineCap = 'round';
-  c.shadowColor = '#0008'; c.shadowBlur = 6;
-  c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
-  if (L.arrow) { const a = Math.atan2(y2 - y1, x2 - x1), hs = lw * 4; c.beginPath(); c.moveTo(x2, y2); c.lineTo(x2 - hs * Math.cos(a - .45), y2 - hs * Math.sin(a - .45)); c.lineTo(x2 - hs * Math.cos(a + .45), y2 - hs * Math.sin(a + .45)); c.closePath(); c.fill(); }
-  c.restore();
-}
-
-function drawTrail(c, L, t, W, H) {
-  const secs = num(L.seconds, 1.5), lw = Math.max(2, num(L.width, .008) * H), step = 1 / 20;
-  for (const o of L.objects || []) {
-    const tr = o.track; if (!tr || tr.length < 1) continue;
-    const pts = [];
-    for (let u = Math.max(tr[0].t, t - secs); u <= t + 1e-6; u += step) { const s = sampleTrack(tr, Math.min(u, t), ['x', 'y']); if (s) pts.push({ x: s.x * W, y: s.y * H, u }); }
-    if (pts.length < 2) continue;
-    const sp = []; let mx = 1e-6;
-    for (let i = 1; i < pts.length; i++) { const d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y); sp.push(d); mx = Math.max(mx, d); }
-    c.save(); c.lineCap = 'round';
-    for (let i = 1; i < pts.length; i++) {
-      const age = 1 - (t - pts[i].u) / secs;
-      c.globalAlpha = clamp(age, 0, 1);
-      c.strokeStyle = L.colorBySpeed ? `hsl(${Math.round(120 * (1 - clamp(sp[i - 1] / mx, 0, 1)))} 95% 55%)` : (L.color || '#00e5ff');
-      c.lineWidth = lw * (0.4 + 0.6 * age);
-      c.beginPath(); c.moveTo(pts[i - 1].x, pts[i - 1].y); c.lineTo(pts[i].x, pts[i].y); c.stroke();
-    }
-    c.restore();
-  }
-}
-
-function drawTag(c, L, t, W, H) {
-  const fs = num(L.size, .016) * H, dx = num(L.dx, .1) * W, dy = num(L.dy, -.03) * H;
-  for (const o of L.objects || []) {
-    const s = sampleTrack(o.track, t, ['x', 'y', 'v']); if (!s) continue;
-    const px = s.x * W, py = s.y * H;
-    const name = String(o.label || '').toUpperCase(), sub = s.v != null ? Math.round(s.v) + ' km/h' : (o.sub || '');
-    c.save();
-    c.font = `700 ${fs}px system-ui,-apple-system`;
-    const nw = c.measureText(name).width; c.font = `500 ${fs * .72}px system-ui`; const sw = sub ? c.measureText(sub).width : 0;
-    const badge = o.num != null ? fs * 1.6 : 0, pad = fs * .55, w = badge + pad + Math.max(nw, sw) + pad, h = fs * (sub ? 2.3 : 1.7);
-    const left = dx >= 0, bx = left ? px + dx : px + dx - w, by = py + dy - h / 2;
-    c.strokeStyle = '#fffd'; c.lineWidth = Math.max(1, H * .0016);
-    c.beginPath(); c.moveTo(px, py); c.lineTo(left ? bx : bx + w, by + h / 2); c.stroke();
-    c.beginPath(); c.arc(px, py, fs * .22, 0, 7); c.fillStyle = '#fff'; c.fill();
-    c.fillStyle = '#0c0c10ee'; rr(c, bx, by, w, h, fs * .3); c.fill();
-    let tx = bx + pad;
-    if (badge) { c.fillStyle = '#fff'; rr(c, bx, by, badge, h, fs * .3); c.fill(); c.fillStyle = '#000'; c.font = `800 ${fs}px system-ui`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(o.num), bx + badge / 2, by + h / 2); tx = bx + badge + pad; }
-    c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillStyle = '#fff'; c.font = `700 ${fs}px system-ui`;
-    c.fillText(name, tx, by + (sub ? h * .33 : h / 2));
-    if (sub) { c.fillStyle = '#aab'; c.font = `500 ${fs * .72}px system-ui`; c.fillText(sub, tx, by + h * .72); }
-    c.restore();
-  }
-}
-
-function drawMinimap(c, L, t, W, H) {
-  const x = num(L.x, .03) * W, y = num(L.y, .03) * H, w = num(L.w, .3) * W, h = num(L.h, .2) * H, path = L.path || [];
-  c.save(); c.fillStyle = '#0a0a0eE0'; rr(c, x, y, w, h, H * .01); c.fill();
-  c.strokeStyle = '#fff3'; c.lineWidth = 1; c.stroke();
-  const padL = w * .12, padT = h * .2, iw = w - padL * 2, ih = h - padT - h * .12;
-  const P = (p) => [x + padL + p.x * iw, y + padT + p.y * ih];
-  c.font = `700 ${H * .011}px system-ui`; c.fillStyle = '#fff'; c.textAlign = 'left'; c.textBaseline = 'top';
-  if (L.title) c.fillText(String(L.title), x + w * .06, y + h * .06);
-  if (L.subtitle) { c.fillStyle = '#889'; c.font = `500 ${H * .008}px system-ui`; c.textBaseline = 'bottom'; c.fillText(String(L.subtitle), x + w * .06, y + h - h * .05); }
-  if (path.length > 1) {
-    c.beginPath(); path.forEach((p, i) => { const [a, b] = P(p); i ? c.lineTo(a, b) : c.moveTo(a, b); }); if (L.closed !== false) c.closePath();
-    c.lineJoin = 'round'; c.lineCap = 'round'; c.strokeStyle = '#000'; c.lineWidth = H * .0085; c.stroke(); c.strokeStyle = '#e8e8ee'; c.lineWidth = H * .0045; c.stroke();
-    // Länge der Strecke für p-Interpolation
-    const pts = path.map(P); if (L.closed !== false) pts.push(pts[0]);
-    const cum = [0]; for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
-    const total = cum[cum.length - 1] || 1;
-    for (const d of L.dots || []) {
-      const s = sampleTrack(d.track, t, ['p']); if (!s) continue;
-      const target = (((s.p % 1) + 1) % 1) * total; let i = 1; while (i < cum.length - 1 && cum[i] < target) i++;
-      const f = (target - cum[i - 1]) / Math.max(1e-6, cum[i] - cum[i - 1]), dx = lerp(pts[i - 1][0], pts[i][0], f), dy = lerp(pts[i - 1][1], pts[i][1], f);
-      c.beginPath(); c.arc(dx, dy, H * .006, 0, 7); c.fillStyle = d.color || '#ff3b3b'; c.fill(); c.strokeStyle = '#fff'; c.lineWidth = 1.5; c.stroke();
-      if (d.label) { c.fillStyle = '#fff'; c.font = `700 ${H * .0085}px system-ui`; c.textBaseline = 'middle'; c.textAlign = 'left'; c.fillText(String(d.label), dx + H * .009, dy - H * .008); }
-    }
-  }
-  c.restore();
-}
-
-const DRAW = { text: drawText, highlight: drawHighlight, line: drawLine, trail: drawTrail, tag: drawTag, minimap: drawMinimap };
-
-function filterString(f) {
-  const parts = [];
-  if (f.brightness !== 1) parts.push(`brightness(${f.brightness})`);
-  if (f.contrast !== 1) parts.push(`contrast(${f.contrast})`);
-  if (f.saturate !== 1) parts.push(`saturate(${f.saturate})`);
-  if (f.grayscale) parts.push(`grayscale(${f.grayscale})`);
-  if (f.sepia) parts.push(`sepia(${f.sepia})`);
-  if (f.hue) parts.push(`hue-rotate(${f.hue}deg)`);
-  if (f.blur) parts.push(`blur(${f.blur}px)`);
-  return parts.join(' ') || 'none';
-}
-
-function render(t = video.currentTime) {
-  const W = canvas.width, H = canvas.height;
-  ctx.save();
-  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
-  if (hasVideo && video.readyState >= 2) { try { ctx.filter = filterString(project.filter); } catch {} ctx.drawImage(video, 0, 0, W, H); ctx.filter = 'none'; }
-  ctx.restore();
-  for (const L of project.layers) {
-    if (L.visible === false || t < L.start || t > L.end) continue;
-    const fn = DRAW[L.type]; if (!fn) continue;
-    try { ctx.save(); fn(ctx, L, t, W, H); ctx.restore(); } catch (e) { ctx.restore(); console.warn('Layer-Fehler', L.id, e); }
-  }
-}
-
-/* ───────── Wiedergabe / UI ───────── */
-let loopId = 0;
-function tick() {
-  const end = trimEnd();
-  if (hasVideo && !video.paused && video.currentTime >= end - 0.02) { if (exporting) finishExport(); else { video.pause(); video.currentTime = project.trim.start || 0; } }
-  render();
-  updateHead();
-  loopId = requestAnimationFrame(tick);
-}
-function updateHead() {
-  const d = dur() || 1; $('head').style.left = (video.currentTime / d * 100) + '%';
-  $('time').textContent = `${fmt(video.currentTime)} / ${fmt(dur())}`;
-  $('bPlay').textContent = video.paused ? '▶︎' : '❚❚';
-}
-function applyProjectToPlayer() {
-  video.playbackRate = project.speed;
-  const d = dur() || 1, s = (project.trim.start || 0) / d * 100, e = (trimEnd() / d) * 100;
-  const tr = $('trim'); tr.style.left = s + '%'; tr.style.width = Math.max(0, e - s) + '%';
-}
-
-let audioCtx, audioDest;
-function ensureAudio() {
-  if (audioCtx) { audioCtx.resume(); return; }
-  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-  const src = audioCtx.createMediaElementSource(video);
-  audioDest = audioCtx.createMediaStreamDestination();
-  src.connect(audioCtx.destination); src.connect(audioDest);
-}
-function togglePlay() {
-  if (!hasVideo) return;
-  ensureAudio();
-  if (video.paused) { if (video.currentTime >= trimEnd() - 0.05 || video.currentTime < (project.trim.start || 0)) video.currentTime = project.trim.start || 0; video.play(); } else video.pause();
-}
-
-function loadFile(file) {
-  if (!file || !file.type.startsWith('video/')) return;
-  video.src = URL.createObjectURL(file);
-  video.onloadedmetadata = () => {
-    canvas.width = video.videoWidth; canvas.height = video.videoHeight;
-    hasVideo = true; $('drop').style.display = 'none';
-    for (const id of ['bPlay', 'bExport', 'bDemo', 'prompt', 'bSend']) $(id).disabled = false;
-    project = DEFAULT(); undo = []; redo = []; history = []; syncUI();
-    addMsg('sys', `„${file.name}“ geladen – ${fmt(dur())}, ${video.videoWidth}×${video.videoHeight}.`);
-    video.currentTime = 0.01;
-  };
-}
-
-function syncUI() {
-  applyProjectToPlayer(); renderRows();
-  $('bUndo').disabled = !undo.length; $('bRedo').disabled = !redo.length;
-}
-function setProject(p, pushUndo = true) {
-  if (pushUndo) { undo.push(JSON.stringify(project)); if (undo.length > 50) undo.shift(); redo = []; }
-  project = normalize(p); syncUI();
-}
-function doUndo() { if (!undo.length) return; redo.push(JSON.stringify(project)); project = normalize(JSON.parse(undo.pop())); syncUI(); }
-function doRedo() { if (!redo.length) return; undo.push(JSON.stringify(project)); project = normalize(JSON.parse(redo.pop())); syncUI(); }
-
-const COLORS = { text: '#7c5cff', highlight: '#e5484d', line: '#d6a800', trail: '#0aa9c4', tag: '#3b82f6', minimap: '#2fa365' };
-function renderRows() {
-  const d = dur() || 1, box = $('rows'); box.innerHTML = '';
-  project.layers.forEach((L) => {
-    const row = document.createElement('div'); row.className = 'row';
-    const tr = document.createElement('div'); tr.className = 'track';
-    const seg = document.createElement('div'); seg.className = 'seg' + (L.visible === false ? ' off' : '');
-    const s = clamp(L.start, 0, d), e = clamp(L.end, 0, d);
-    seg.style.left = (s / d * 100) + '%'; seg.style.width = Math.max(1, (e - s) / d * 100) + '%'; seg.style.background = COLORS[L.type] || '#666';
-    seg.textContent = L.name; seg.title = `${L.type}: ${L.name} (Klick: ein/aus)`;
-    seg.onclick = (ev) => { ev.stopPropagation(); L.visible = L.visible === false; setProject(project); };
-    const del = document.createElement('button'); del.className = 'del'; del.textContent = '✕'; del.title = 'Ebene löschen';
-    del.onclick = (ev) => { ev.stopPropagation(); setProject({ ...project, layers: project.layers.filter((x) => x !== L) }); };
-    tr.append(seg, del); row.append(tr); box.append(row);
-  });
-}
-
-/* Timeline-Scrubbing */
-(() => {
-  const tl = $('tl'); let drag = false;
-  const seek = (ev) => { const r = $('scrub').getBoundingClientRect(); video.currentTime = clamp((ev.clientX - r.left) / r.width, 0, 1) * dur(); };
-  tl.addEventListener('pointerdown', (ev) => { if (!hasVideo || ev.target.closest('.row')) return; drag = true; tl.setPointerCapture(ev.pointerId); seek(ev); });
-  tl.addEventListener('pointermove', (ev) => { if (drag) seek(ev); });
-  tl.addEventListener('pointerup', () => { drag = false; });
-})();
-
-/* ───────── Chat ───────── */
-function addMsg(cls, text) {
-  const d = document.createElement('div'); d.className = 'msg ' + cls; d.textContent = text; $('log').append(d); $('log').scrollTop = 1e9; return d;
-}
-
-async function grabFrames() {
-  const d = dur(), n = clamp(Math.ceil(d / 0.8), 6, 24), keep = video.currentTime, wasPlaying = !video.paused;
-  video.pause();
-  const cw = 512, ch = Math.round(512 * video.videoHeight / video.videoWidth), c = document.createElement('canvas'); c.width = cw; c.height = ch;
-  const g = c.getContext('2d'), frames = [];
-  for (let i = 0; i < n; i++) {
-    const t = Math.min(d - 0.05, (i + 0.5) * d / n);
-    await new Promise((res) => { const h = () => { video.removeEventListener('seeked', h); res(); }; video.addEventListener('seeked', h); video.currentTime = t; });
-    g.drawImage(video, 0, 0, cw, ch);
-    frames.push({ t, data: c.toDataURL('image/jpeg', 0.7).split(',')[1] });
-  }
-  video.currentTime = keep; if (wasPlaying) video.play();
-  return frames;
-}
-
-async function send(text) {
-  text = (text || '').trim(); if (!text || busy || !hasVideo) return;
-  busy = true; $('bSend').disabled = true; $('prompt').value = '';
-  addMsg('u', text);
-  const wait = addMsg('a', ''); wait.innerHTML = '<span class="dots"><span></span><span></span><span></span></span>';
-  try {
-    const frames = await grabFrames();
-    const r = await fetch('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: text, history, project, frames, duration: dur(), width: video.videoWidth, height: video.videoHeight }) });
-    const data = await r.json(); if (!r.ok) throw new Error(data.error || 'Fehler');
-    wait.textContent = data.message || 'Erledigt.';
-    setProject(data.project);
-    history.push({ role: 'user', text }, { role: 'assistant', text: data.message || '' });
-    video.currentTime = Math.max(project.trim.start || 0, video.currentTime);
-  } catch (e) { wait.className = 'msg e'; wait.textContent = '⚠ ' + e.message; }
-  busy = false; $('bSend').disabled = false; $('prompt').focus();
-}
-
-/* ───────── Export (WYSIWYG: genau das, was die Vorschau zeigt) ───────── */
-let recorder, chunks = [], exportPrevRate;
-async function startExport() {
-  if (!hasVideo || exporting) return;
-  if (!window.MediaRecorder) return addMsg('e', 'Dein Browser unterstützt keinen Export. Nutze Chrome oder Safari.');
-  ensureAudio(); video.pause();
-  const types = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'];
-  const mime = types.find((t) => MediaRecorder.isTypeSupported(t)) || '';
-  const stream = canvas.captureStream(30);
-  audioDest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
-  recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 8e6 }); chunks = [];
-  recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-  recorder.onstop = () => {
-    const ext = recorder.mimeType.includes('mp4') ? 'mp4' : 'webm';
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(chunks, { type: recorder.mimeType })); a.download = 'vibeedit.' + ext; a.click();
-    exporting = false; $('badge').style.display = $('prog').style.display = 'none'; $('bExport').disabled = false; addMsg('sys', `Export fertig (${ext}).`);
-  };
-  exporting = true; $('bExport').disabled = true; $('badge').style.display = $('prog').style.display = 'block';
-  video.currentTime = project.trim.start || 0;
-  await new Promise((r) => { video.addEventListener('seeked', r, { once: true }); });
-  recorder.start(250); await video.play();
-  const span = trimEnd() - (project.trim.start || 0);
-  const upd = () => { if (!exporting) return; $('prog').firstElementChild.style.width = clamp((video.currentTime - (project.trim.start || 0)) / span, 0, 1) * 100 + '%'; setTimeout(upd, 150); }; upd();
-}
-function finishExport() { video.pause(); setTimeout(() => recorder && recorder.state !== 'inactive' && recorder.stop(), 300); }
-
-/* ───────── Demo-Ebenen (ohne KI) ───────── */
-function demo() {
-  const d = dur(), cx = (f) => ({ x: .5, y: .5 });
-  const sweep = (x0, y0, x1, y1, w, h) => [{ t: 0, x: x0, y: y0, w, h }, { t: d, x: x1, y: y1, w, h }];
-  const p = { ...project, layers: [
-    { id: 'd1', name: 'Titel', type: 'text', text: 'Vibecoden ❌\nVibeediten ✅', x: .5, y: .12, size: .04, color: '#111', bg: '#fff', start: 0, end: d },
-    { id: 'd2', name: 'Autos rot', type: 'highlight', color: '#ff2d2d', alpha: .45, shape: 'box', start: 0, end: d, objects: [{ track: sweep(.35, .5, .6, .6, .1, .08) }, { track: sweep(.6, .3, .4, .4, .1, .08) }] },
-    { id: 'd3', name: 'Schweif', type: 'trail', colorBySpeed: true, seconds: 1.5, width: .01, start: 0, end: d, objects: [{ track: [{ t: 0, x: .2, y: .7 }, { t: d / 2, x: .5, y: .5 }, { t: d, x: .8, y: .8 }] }] },
-    { id: 'd4', name: 'Label', type: 'tag', start: 0, end: d, objects: [{ num: '3', label: 'Verstappen', track: [{ t: 0, x: .3, y: .6, v: 230 }, { t: d, x: .7, y: .5, v: 242 }] }] },
-    { id: 'd5', name: 'Minimap', type: 'minimap', x: .03, y: .22, w: .36, h: .2, title: 'SILVERSTONE', subtitle: 'LAP 32/52', closed: true, start: 0, end: d,
-      path: [{ x: .1, y: .6 }, { x: .2, y: .2 }, { x: .5, y: .1 }, { x: .8, y: .25 }, { x: .9, y: .6 }, { x: .6, y: .9 }, { x: .3, y: .85 }],
-      dots: [{ label: 'VER', color: '#ff3b3b', track: [{ t: 0, p: 0 }, { t: d, p: 1 }] }] },
-  ] };
-  setProject(p); addMsg('sys', 'Demo-Ebenen hinzugefügt (Text, Highlight, Speed-Schweif, Label, Minimap).');
-}
-
-/* ───────── Events ───────── */
-$('bOpen').onclick = () => $('file').click();
-$('file').onchange = (e) => loadFile(e.target.files[0]);
-$('bPlay').onclick = togglePlay;
-$('bUndo').onclick = doUndo; $('bRedo').onclick = doRedo;
-$('bExport').onclick = startExport; $('bDemo').onclick = demo;
-$('bSend').onclick = () => send($('prompt').value);
-$('prompt').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send($('prompt').value); } });
-window.addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'TEXTAREA') return;
-  if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); }
-});
-const stage = document.querySelector('.stagewrap');
-['dragenter', 'dragover'].forEach((ev) => stage.addEventListener(ev, (e) => { e.preventDefault(); $('drop').classList.add('over'); }));
-['dragleave', 'drop'].forEach((ev) => stage.addEventListener(ev, (e) => { e.preventDefault(); $('drop').classList.remove('over'); }));
-stage.addEventListener('drop', (e) => loadFile(e.dataTransfer.files[0]));
-canvas.addEventListener('click', togglePlay);
-
-const CHIPS = ['Markiere alle Autos in Rot', 'Zeichne einen Pfeil auf das vorderste Auto', 'Füge Namen und km/h als Label hinzu', 'Schweif mit Tempo-Farbe hinter dem vordersten Auto', 'Minimap oben links', 'Schwarz-weiß', 'Schneller (1.5x)'];
-CHIPS.forEach((c) => { const b = document.createElement('button'); b.textContent = c; b.onclick = () => { $('prompt').value = c; $('prompt').focus(); }; $('chips').append(b); });
-
-fetch('/api/status').then((r) => r.json()).then((s) => { $('status').textContent = s.hasKey ? 'Modell: ' + s.model : '⚠ ANTHROPIC_API_KEY fehlt'; }).catch(() => {});
-loopId = requestAnimationFrame(tick);
-window.__vibeedit = { get project() { return project; }, setProject, video, render, loadFile };
-</script>
+<script src="model.js"></script>
+<script src="render.js"></script>
+<script src="app.js"></script>
 </body>
 </html>
