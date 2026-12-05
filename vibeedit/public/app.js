@@ -925,9 +925,34 @@ function renderLive() {
   const lv = st.live || {}, who = (lv.listening && lv.listening[0]) || (lv.live && lv.live[0]);
   b.className = 'livebar' + (who || lv.auto ? ' on' : '');
   b.innerHTML = '';
+  // Wer arbeitet im Hintergrund? Claude (Abo) oder Gemini (kostenloser Schlüssel)
+  const provBar = el('div', { class: 'aimode prov' }, ...[['claude', '✳︎ Claude (Abo)', 'Nutzt dein Claude-Abo – am stärksten'], ['gemini', '✦ Gemini (gratis)', 'Kostenlos mit eigenem Google-Schlüssel – schont dein Claude-Kontingent']].map(([p, l, tip]) =>
+    el('button', { class: (lv.provider || 'claude') === p ? 'on' : '', title: tip, onclick: () => api('/api/ui/provider', { provider: p }) }, l)));
+  const keyForm = () => {
+    const inp = el('input', { type: 'password', placeholder: 'Gemini-Schlüssel einfügen (AIza…)', autocomplete: 'off' });
+    const btn = el('button', { class: 'gsave' }, 'Speichern');
+    btn.onclick = async () => {
+      btn.disabled = true; btn.textContent = 'Prüfe…';
+      const r = await fetch('/api/ui/gemini-key', { method: 'POST', headers: { 'content-type': 'application/json', 'x-vibeedit-token': TOKEN }, body: JSON.stringify({ key: inp.value }) }).then((x) => x.json()).catch((e) => ({ error: e.message }));
+      btn.disabled = false; btn.textContent = 'Speichern';
+      if (r.ok) { st.showKeyForm = false; toast('✅ Gemini verbunden (' + esc(r.model) + ') – kostenlos.', { timeout: 6000 }); renderLive(); } else toast(esc(r.error || 'Fehler'), { err: true, timeout: 12000 });
+    };
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') btn.onclick(); });
+    return el('div', { class: 'gkey' },
+      el('div', {}, '1. Kostenlosen Schlüssel holen: ', el('a', { href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noopener' }, 'aistudio.google.com/apikey'), ' → „API-Schlüssel erstellen“ → kopieren.'),
+      el('div', {}, '2. Hier einfügen:'), el('div', { class: 'grow' }, inp, btn),
+      el('div', { class: 'muted' }, 'Der Schlüssel bleibt nur auf deinem Mac. Hinweis: Im Gratis-Tarif darf Google Eingaben (auch Videobilder) zur Verbesserung seiner Dienste nutzen.'));
+  };
+  if (!who && lv.provider === 'gemini' && (!lv.geminiKey || st.showKeyForm)) {
+    b.className = 'livebar on';
+    b.append(provBar, el('div', { class: 'st', style: 'margin-top:8px' }, el('b', {}, 'Gemini kostenlos verbinden'), lv.geminiKey ? el('a', { style: 'margin-left:auto', onclick: () => { st.showKeyForm = false; renderLive(); } }, 'Abbrechen') : ''), keyForm());
+    return;
+  }
   if (!who && lv.auto) {
-    b.append(el('div', { class: 'st' }, el('span', { class: 'dot' }), el('span', {}, el('b', {}, 'Claude'), lv.analyzing ? ' schaut sich dein Video an und analysiert alles… (du kannst schon schreiben)' : lv.autoBusy ? ' arbeitet an deiner Anfrage…' : lv.analyzed ? ' kennt dein Video – schreib oder sprich einfach.' : ' ist bereit – schreib oder sprich einfach.'),
-      lv.autoBusy ? el('a', { style: 'margin-left:auto', onclick: () => api('/api/ui/stop') }, 'Stopp') : el('a', { style: 'margin-left:auto', title: 'Claude vergisst den bisherigen Verlauf', onclick: () => api('/api/ui/newchat') }, 'Neuer Chat')),
+    const name = lv.auto;
+    b.append(provBar, el('div', { class: 'st', style: 'margin-top:8px' }, el('span', { class: 'dot' }), el('span', {}, el('b', {}, name), lv.analyzing ? ' schaut sich dein Video an und analysiert alles… (du kannst schon schreiben)' : lv.autoBusy ? ' arbeitet an deiner Anfrage…' : lv.analyzed ? ' kennt dein Video – schreib oder sprich einfach.' : ' ist bereit – schreib oder sprich einfach.'),
+      lv.autoBusy ? el('a', { style: 'margin-left:auto', onclick: () => api('/api/ui/stop') }, 'Stopp') : el('a', { style: 'margin-left:auto', title: 'Die KI vergisst den bisherigen Verlauf', onclick: () => api('/api/ui/newchat') }, 'Neuer Chat')),
+      lv.provider === 'gemini' ? el('div', { class: 'muted', style: 'margin-top:4px;font-size:11px' }, `Modell: ${lv.geminiModel || 'Gemini'} · kostenlos · `, el('a', { onclick: () => { st.showKeyForm = true; renderLive(); } }, 'Schlüssel ändern')) : '',
       el('div', { class: 'aimode' },
         ...[['smart', '🧠 Schlau', 'Stärkstes Modell, denkt gründlich nach – am besten fürs Erkennen und Markieren'], ['fast', '⚡ Schnell', 'Flinkeres Modell – gut für einfache Sachen wie Text, Look, Export']].map(([m, label, tip]) =>
           el('button', { class: (lv.aiMode || 'smart') === m ? 'on' : '', title: tip, onclick: () => api('/api/ui/aimode', { mode: m }).then(() => toast(m === 'smart' ? '🧠 Schlau-Modus: stärkstes Modell, gründlicher' : '⚡ Schnell-Modus: flinker, für einfache Aufgaben')) }, label))));

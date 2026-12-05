@@ -75,6 +75,14 @@ Voraussetzung: Claude Code ist installiert (`npm i -g @anthropic-ai/claude-code`
 
 **Sprechen:** Mit `brew install whisper-cpp` erkennt Vibeedit deine Sprache lokal auf dem Mac. Ohne whisper nutzt Chrome seine eigene Spracherkennung. Beim ersten Mal fragt der Mac nach dem Mikrofon. Falls du das abgelehnt hast: Systemeinstellungen → Datenschutz & Sicherheit → Mikrofon → Chrome einschalten.
 
+### Kostenlos mit Gemini statt Claude
+
+Oben im Chat zwischen **✳︎ Claude (Abo)** und **✦ Gemini (gratis)** umschalten. Bei Gemini einmal einen kostenlosen Schlüssel einfügen:
+1. [aistudio.google.com/apikey](https://aistudio.google.com/apikey) öffnen und mit dem Google-Konto anmelden. Dann „API-Schlüssel erstellen“ klicken, keine Kreditkarte nötig.
+2. Den Schlüssel in Vibeedit einfügen und „Speichern“ klicken. Vibeedit prüft ihn und sucht das beste kostenlose Modell aus.
+
+Gemini nutzt dieselben Werkzeuge wie Claude (Video ansehen, Analyse, Umfärben, Untertitel …). Dein Claude-Kontingent wird dabei nicht angerührt. Das Gratis-Kontingent von Google ist pro Minute und Tag begrenzt. Ist es aufgebraucht, sagt Vibeedit dir das, und du kannst kurz warten oder auf Claude umschalten. Im Gratis-Tarif darf Google Eingaben zur Verbesserung seiner Dienste verwenden. Der Schlüssel liegt nur auf deinem Mac (`~/.vibeedit/gemini-key`).
+
 ### Variante A2: Live-Modus über eine offene Claude-App
 
 Wenn Claude Code nicht installiert ist: in Claude Code `/mcp__vibeedit__live` eintippen, oder in der Claude-App bzw. Codex schreiben: *„Starte den Vibeedit Live-Modus“*. Dann hört die offene App auf den Vibeedit-Chat, bis du „Stopp“ schreibst.

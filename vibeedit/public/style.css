@@ -312,3 +312,11 @@ select { appearance: none; -webkit-appearance: none; background-image: linear-gr
 .livebar .aimode { display: flex; gap: 4px; margin-top: 8px; background: var(--p2); border: 1px solid var(--line2); border-radius: 9px; padding: 3px; }
 .livebar .aimode button { flex: 1; border: 0; background: transparent; color: var(--dim); font-size: 12px; padding: 5px 6px; border-radius: 6px; cursor: pointer; }
 .livebar .aimode button.on { background: var(--p3); color: var(--txt, #fff); box-shadow: 0 1px 0 #ffffff10 inset; }
+
+.livebar .prov { margin-top: 0; }
+.livebar .gkey { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; font-size: 12px; line-height: 1.45; }
+.livebar .gkey a { color: #a996ff; }
+.livebar .gkey .grow { display: flex; gap: 6px; }
+.livebar .gkey input { flex: 1; min-width: 0; background: var(--p2); border: 1px solid var(--line2); border-radius: 8px; color: var(--txt); padding: 6px 8px; font-size: 12px; user-select: text; }
+.livebar .gkey .gsave { border: 0; border-radius: 8px; padding: 6px 10px; background: var(--grad); color: #fff; font-size: 12px; cursor: pointer; }
+.livebar .gkey .muted { color: var(--dim2); font-size: 11px; }

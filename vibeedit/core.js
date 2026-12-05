@@ -130,7 +130,7 @@ function broadcast(event, data) {
 const publicVideo = () => S.video && { name: S.video.name, rev: S.video.rev, size: (() => { try { return fs.statSync(S.video.path).size; } catch { return 0; } })(), duration: S.video.duration, width: S.video.width, height: S.video.height, path: S.video.path };
 const agentList = () => [...S.agents.values()].filter((a) => a.name !== 'Du' && Date.now() - a.lastSeen < 45000).map((a) => ({ name: a.name, kind: a.kind, busy: !!a.busy, live: isLive(a) }));
 const isLive = (a) => S.listeners.some((l) => l.agent === a.name) || Date.now() - (a.liveAt || 0) < 15 * 60 * 1000 && !a.liveEnded;
-const liveInfo = () => ({ auto: S.claude ? 'Claude' : null, aiMode: aiMode(), analyzing: !!S.analyzing, analyzed: !!S.analysis, autoBusy: S.auto.running, listening: [...new Set(S.listeners.map((l) => l.agent))], live: [...S.agents.values()].filter((a) => a.name !== 'Du' && Date.now() - a.lastSeen < 45000 && isLive(a)).map((a) => a.name), queued: S.inbox.length });
+const liveInfo = () => ({ auto: autoName(), provider: provider(), geminiKey: !!geminiKey(), geminiModel: settings.geminiModel || null, aiMode: aiMode(), analyzing: !!S.analyzing, analyzed: !!S.analysis, autoBusy: S.auto.running, listening: [...new Set(S.listeners.map((l) => l.agent))], live: [...S.agents.values()].filter((a) => a.name !== 'Du' && Date.now() - a.lastSeen < 45000 && isLive(a)).map((a) => a.name), queued: S.inbox.length });
 function fullState() {
   return { project: S.project, rev: S.rev, video: publicVideo(), canUndo: S.undo.length > 0, canRedo: S.redo.length > 0, agents: agentList(), activity: S.activity.slice(-60), chat: S.chat.slice(-80), live: liveInfo(), job: S.job && jobOut(), whisper: !!S.whisper, ffmpeg: !!S.ffmpeg, stats: statsOut(), exportDir: EXPORT_DIR, version: VERSION, setup: { node: process.execPath, mcp: path.join(__dirname, 'mcp.js'), dir: __dirname, platform: process.platform } };
 }
@@ -203,8 +203,8 @@ function deliverInbox() {
     l.resolve(msgs);
   }
   // Niemand im Live-Modus? Dann übernimmt die eingebaute KI (Claude Code im Hintergrund).
-  if (S.inbox.length && !S.listeners.length && S.claude && !S.auto.running) runAuto(S.inbox.splice(0));
-  else if (S.analysisPending && !S.inbox.length && !S.listeners.length && S.claude && !S.auto.running) runAnalysis();
+  if (S.inbox.length && !S.listeners.length && autoName() && !S.auto.running) runAuto(S.inbox.splice(0));
+  else if (S.analysisPending && !S.inbox.length && !S.listeners.length && autoName() && !S.auto.running) runAnalysis();
   broadcast('live', liveInfo());
 }
 
@@ -252,6 +252,7 @@ function setAiMode(mode) {
   broadcast('live', liveInfo());
 }
 // Claude Code läuft dauerhaft im Hintergrund (ein Prozess, Nachrichten per stdin) → kein Kaltstart pro Nachricht.
+const JOB = () => (provider() === 'gemini' ? 'Gemini' : 'Claude Code');
 function agentProc() {
   const A = S.auto;
   if (A.proc && !A.proc.killed && A.proc.exitCode == null) return A.proc;
@@ -282,8 +283,8 @@ function agentProc() {
       if (ev.type === 'assistant' && ev.message && Array.isArray(ev.message.content)) {
         if (!t.first) { t.first = performance.now(); }
         for (const c of ev.message.content) {
-          if (c.type === 'text' && c.text.trim()) { t.lastText = c.text.trim(); bumpJob('Claude Code', t.lastText.split('\n')[0].slice(0, 90)); }
-          if (c.type === 'tool_use') { t.tools++; bumpJob('Claude Code', TOOL_VERB[String(c.name).replace('mcp__vibeedit__', '')] || 'Arbeitet…'); }
+          if (c.type === 'text' && c.text.trim()) { t.lastText = c.text.trim(); bumpJob(JOB(), t.lastText.split('\n')[0].slice(0, 90)); }
+          if (c.type === 'tool_use') { t.tools++; bumpJob(JOB(), TOOL_VERB[String(c.name).replace('mcp__vibeedit__', '')] || 'Arbeitet…'); }
         }
       }
       if (ev.type === 'result') {
@@ -321,6 +322,7 @@ function authFailed(t, detail) {
   finishTurn(AUTH_HELP + '\n\nDetails: ' + String(detail).replace(/\s+/g, ' ').slice(0, 200), true);
 }
 function sendTurn(t) {
+  if (provider() === 'gemini') return geminiRun(t);
   const proc = agentProc();
   if (!proc) return finishTurn('Claude Code wurde nicht gefunden.', true);
   t.proc = proc;
@@ -332,11 +334,12 @@ function finishTurn(reply, isErr) {
   if (t.knowsKey && !isErr) A.knows = t.knowsKey;
   const ms = performance.now() - t.t0;
   reply = (reply || t.lastText || '').trim() || (isErr ? 'Fehler.' : 'Fertig.');
-  if (t.onResult) { const txt = t.onResult(reply, isErr, ms); if (txt) pushChat({ role: 'ai', agent: 'Claude', text: txt, ms, error: isErr || undefined }); }
-  else pushChat({ role: 'ai', agent: 'Claude', text: reply, ms, error: isErr || undefined });
+  const who = autoName() || 'KI';
+  if (t.onResult) { const txt = t.onResult(reply, isErr, ms); if (txt) pushChat({ role: 'ai', agent: who, text: txt, ms, error: isErr || undefined }); }
+  else pushChat({ role: 'ai', agent: who, text: reply, ms, error: isErr || undefined });
   endJob(isErr ? 'Fehler' : 'Fertig');
   for (const m of t.msgs) updateChat(m.id, { status: 'done' });
-  log(`Claude-Antwort in ${(ms / 1000).toFixed(1)} s (erste Reaktion ${t.first ? ((t.first - t.t0) / 1000).toFixed(1) + ' s' : '–'}, ${t.tools} Tools)`);
+  log(`${autoName() || 'KI'}-Antwort in ${(ms / 1000).toFixed(1)} s (erste Reaktion ${t.first ? ((t.first - t.t0) / 1000).toFixed(1) + ' s' : '–'}, ${t.tools} Tools)`);
   A.running = false;
   S.analyzing = false;
   if (A.restartAfter) { A.restartAfter = false; if (A.proc) { try { A.proc.kill('SIGTERM'); } catch {} } if (!S.inbox.length) setTimeout(warmAuto, 600); }
@@ -347,11 +350,12 @@ function runAuto(msgs) {
   const A = S.auto;
   A.running = true;
   // Nach 3 h Pause neu anfangen: sonst wird der Verlauf immer länger und Claude langsamer
+  if (A.lastTurn && Date.now() - A.lastTurn > 3 * 3600e3) { S.gem = null; A.knows = null; }
   if (A.session && A.lastTurn && Date.now() - A.lastTurn > 3 * 3600e3) { A.session = null; A.knows = null; if (A.proc) { try { A.proc.kill('SIGTERM'); } catch {} } }
   A.lastTurn = Date.now();
-  for (const m of msgs) updateChat(m.id, { status: 'working', agent: 'Claude' });
-  startJob('Claude Code', text.slice(0, 80), true, msgs.map((m) => m.id));
-  bumpJob('Claude Code', A.proc ? 'Claude denkt…' : 'Claude startet…');
+  for (const m of msgs) updateChat(m.id, { status: 'working', agent: autoName() || 'KI' });
+  startJob(JOB(), text.slice(0, 80), true, msgs.map((m) => m.id));
+  bumpJob(JOB(), provider() === 'gemini' ? 'Gemini denkt…' : A.proc ? 'Claude denkt…' : 'Claude startet…');
   broadcast('live', liveInfo());
   const prompt = `${text}\n\n(Vibeedit: ${S.video ? 'Video „' + S.video.name + '“, Länge ' + (S.video.duration || 0).toFixed(1) + ' s. Bearbeite das GANZE Video (0–' + (S.video.duration || 0).toFixed(1) + ' s), außer ich nenne eine Stelle. Nur bei „hier/jetzt/an dieser Stelle“ gilt die Wiedergabeposition ' + (S.playhead != null ? S.playhead.toFixed(2) : '0') + ' s.' : 'noch kein Video geladen.'})`;
   const t = { msgs, prompt, t0: performance.now(), first: 0, tools: 0, lastText: '' };
@@ -362,6 +366,149 @@ function runAuto(msgs) {
   t.kill = setTimeout(() => { t.stopped = true; stopAuto(); }, 15 * 60 * 1000);
   A.turn = t;
   sendTurn(t);
+}
+
+/* ───────── Kostenlose Alternative: Google Gemini (eigener Schlüssel, Gratis-Kontingent) ───────── */
+const GEMINI_KEY_FILE = path.join(HOME, 'gemini-key');
+const GEM_API = process.env.VIBEEDIT_GEMINI_API || 'https://generativelanguage.googleapis.com/v1beta';
+const provider = () => (settings.provider === 'gemini' ? 'gemini' : 'claude');
+const geminiKey = () => { try { return fs.readFileSync(GEMINI_KEY_FILE, 'utf8').trim() || null; } catch { return null; } };
+const autoName = () => (provider() === 'gemini' ? (geminiKey() ? 'Gemini' : null) : (S.claude ? 'Claude' : null));
+function saveSettings() { try { fs.mkdirSync(HOME, { recursive: true }); fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2)); } catch {} }
+function saveGeminiKey(key) { fs.mkdirSync(HOME, { recursive: true }); fs.writeFileSync(GEMINI_KEY_FILE, key + '\n', { mode: 0o600 }); fs.chmodSync(GEMINI_KEY_FILE, 0o600); }
+function setProvider(p) {
+  const next = p === 'gemini' ? 'gemini' : 'claude';
+  if (next === provider()) { broadcast('live', liveInfo()); return; }
+  if (S.auto.turn) stopAuto();
+  settings.provider = next; saveSettings();
+  S.auto.knows = null; S.gem = null;
+  if (next === 'gemini' && S.auto.proc) { try { S.auto.proc.kill('SIGTERM'); } catch {} } // Claude im Hintergrund beenden, spart Kontingent
+  if (next === 'claude') setTimeout(warmAuto, 500);
+  broadcast('live', liveInfo());
+  setTimeout(wantAnalysis, 800);
+}
+async function gemFetch(url, body, signal) {
+  const r = await fetch(url, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', 'x-goog-api-key': geminiKey.override || geminiKey() }, body: body ? JSON.stringify(body) : undefined, signal });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error((j.error && j.error.message) || 'HTTP ' + r.status); e.status = r.status; e.body = j; throw e; }
+  return j;
+}
+// Bestes kostenloses Modell finden: „Flash“ (schlau + schnell) und „Flash-Lite“ (Schnell-Modus)
+async function geminiPickModels(key) {
+  geminiKey.override = key;
+  try {
+    let j;
+    try { j = await gemFetch(`${GEM_API}/models?pageSize=200`); }
+    catch (e) { throw new Error(e.status === 400 || e.status === 403 ? 'Google lehnt den Schlüssel ab: ' + e.message : 'Google nicht erreichbar: ' + e.message); }
+    const ok = (j.models || []).filter((m) => (m.supportedGenerationMethods || []).includes('generateContent')).map((m) => m.name.replace(/^models\//, ''));
+    const usable = ok.filter((n) => /^gemini/.test(n) && /flash/.test(n) && !/image|tts|audio|live|embed|thinking|exp|computer|robotics|native/.test(n));
+    const ver = (n) => { const m = n.match(/gemini-(\d+(?:\.\d+)?)/); return m ? +m[1] : 0; };
+    const rank = (list) => list.sort((a, b) => ver(b) - ver(a) || (/preview/.test(a) ? 1 : 0) - (/preview/.test(b) ? 1 : 0) || a.length - b.length);
+    const flash = ok.includes('gemini-flash-latest') ? 'gemini-flash-latest' : rank(usable.filter((n) => !/lite/.test(n)))[0];
+    const lite = ok.includes('gemini-flash-lite-latest') ? 'gemini-flash-lite-latest' : rank(usable.filter((n) => /lite/.test(n)))[0] || flash;
+    if (!flash) throw new Error('Mit diesem Schlüssel ist kein passendes Gemini-Modell verfügbar.');
+    // Kurzer Test, ob der Schlüssel wirklich antworten darf
+    try { await gemFetch(`${GEM_API}/models/${flash}:generateContent`, { contents: [{ role: 'user', parts: [{ text: 'Antworte nur mit OK' }] }] }); }
+    catch (e) { throw new Error(e.status === 429 ? 'Schlüssel ok, aber das Gratis-Kontingent ist gerade aufgebraucht – später nochmal versuchen.' : 'Test-Anfrage fehlgeschlagen: ' + e.message); }
+    settings.geminiModel = flash; settings.geminiLite = lite; saveSettings();
+    return flash;
+  } finally { geminiKey.override = null; }
+}
+// JSON-Schema der Tools → Gemini-Format (freie Objekte werden als JSON-Text übergeben)
+const GEM_SKIP = /^(wait_for_user_request|reply_to_user|set_project)$/;
+let gemToolsCache = null;
+function gemTools() {
+  if (gemToolsCache) return gemToolsCache;
+  const jsonArgs = {};
+  const conv = (sch, tool, key) => {
+    if (!sch || typeof sch !== 'object') return { type: 'STRING' };
+    const t = sch.type;
+    if (t === 'object') {
+      const props = sch.properties || {};
+      if (!Object.keys(props).length) { if (key) (jsonArgs[tool] = jsonArgs[tool] || new Set()).add(key); return { type: 'STRING', description: (sch.description ? sch.description + ' ' : '') + '(als JSON-Text, z. B. {"type":"text",…})' }; }
+      const o = { type: 'OBJECT', properties: {} };
+      for (const [k, v] of Object.entries(props)) o.properties[k] = conv(v, tool, tool && !key ? k : null);
+      if (sch.required) o.required = sch.required;
+      if (sch.description) o.description = sch.description;
+      return o;
+    }
+    const o = { type: { string: 'STRING', number: 'NUMBER', integer: 'INTEGER', boolean: 'BOOLEAN', array: 'ARRAY' }[t] || 'STRING' };
+    if (sch.description) o.description = sch.description;
+    if (sch.enum) o.enum = sch.enum.map(String);
+    if (t === 'array') o.items = conv(sch.items || { type: 'string' }, tool, null);
+    return o;
+  };
+  const decls = TOOLS.filter((t) => !GEM_SKIP.test(t.name)).map((t) => {
+    const params = conv(t.inputSchema || { type: 'object', properties: {} }, t.name, null);
+    const d = { name: t.name, description: t.description.slice(0, 1000) };
+    if (params.properties && Object.keys(params.properties).length) d.parameters = params;
+    return d;
+  });
+  gemToolsCache = { tools: [{ functionDeclarations: decls }], jsonArgs };
+  return gemToolsCache;
+}
+function gemFixArgs(name, args) {
+  const a = { ...(args || {}) }, keys = gemTools().jsonArgs[name];
+  if (keys) for (const k of keys) if (typeof a[k] === 'string') { try { a[k] = JSON.parse(a[k]); } catch {} }
+  return a;
+}
+const GEM_SYS = () => AUTO_SYS.replace(/mcp__vibeedit__\*/g, 'Vibeedit-Funktionen') + '\n\nHINWEIS: Parameter wie layer, patch, filter, enhance übergibst du als JSON-Text.';
+async function geminiRun(t) {
+  const A = S.auto, key = geminiKey();
+  if (!key) return finishTurn('Für Gemini fehlt noch der kostenlose Schlüssel – im Chat oben auf „Gemini“ klicken und ihn einfügen.', true);
+  const model = aiMode() === 'fast' ? settings.geminiLite || settings.geminiModel : settings.geminiModel;
+  if (!model) return finishTurn('Gemini ist noch nicht eingerichtet – Schlüssel bitte nochmal einfügen.', true);
+  const G = (S.gem = S.gem || { contents: [] });
+  // Bilder aus früheren Runden entfernen (spart viel vom Gratis-Kontingent), Verlauf begrenzen
+  for (const c of G.contents) c.parts = c.parts.map((p) => (p.inlineData ? { text: '[Bild aus früherem Schritt]' } : p));
+  if (G.contents.length > 60) { let i = G.contents.length - 40; while (i < G.contents.length && !(G.contents[i].role === 'user' && G.contents[i].parts.some((p) => p.text && !p.functionResponse))) i++; G.contents = G.contents.slice(i); }
+  G.contents.push({ role: 'user', parts: [{ text: t.prompt }] });
+  const { tools } = gemTools();
+  t.abort = new AbortController();
+  bumpJob(JOB(), 'Gemini denkt…');
+  try {
+    for (let step = 0; step < 40; step++) {
+      if (t.stopped) return finishTurn('Abgebrochen.', false);
+      let r;
+      for (let attempt = 0; ; attempt++) {
+        try { r = await gemFetch(`${GEM_API}/models/${model}:generateContent`, { systemInstruction: { parts: [{ text: GEM_SYS() }] }, contents: G.contents, tools, generationConfig: { temperature: 0.4 } }, t.abort.signal); break; }
+        catch (e) {
+          if (e.name === 'AbortError' || t.stopped) return finishTurn('Abgebrochen.', false);
+          const retry = e.status === 429 || e.status === 500 || e.status === 503;
+          const wait = Math.min(30, +(((e.body && e.body.error && e.body.error.details) || []).map((d) => d.retryDelay).find(Boolean) || '').replace('s', '') || (attempt + 1) * 5);
+          if (retry && attempt < 2 && wait <= 30) { bumpJob(JOB(), `Gemini-Gratis-Limit – warte ${Math.round(wait)} s…`); await sleep(wait * 1000); continue; }
+          if (e.status === 429) return finishTurn('Das kostenlose Gemini-Kontingent ist gerade aufgebraucht. Warte kurz (bzw. bis morgen) oder schalte oben auf Claude um.', true);
+          if (e.status === 400 && /API key|API_KEY/i.test(e.message)) return finishTurn('Google lehnt den Gemini-Schlüssel ab – bitte neu einfügen (oben im Chat „Gemini“ → Schlüssel ändern).', true);
+          throw e;
+        }
+      }
+      if (!t.first) t.first = performance.now();
+      const cand = (r.candidates || [])[0], parts = (cand && cand.content && cand.content.parts) || [];
+      if (!parts.length) { const why = (cand && cand.finishReason) || (r.promptFeedback && r.promptFeedback.blockReason) || 'leer'; return finishTurn(`Gemini hat keine Antwort geliefert (${why}). Bitte anders formulieren.`, true); }
+      G.contents.push({ role: 'model', parts });
+      const txt = parts.filter((p) => p.text && !p.thought).map((p) => p.text).join('').trim();
+      if (txt) { t.lastText = txt; bumpJob(JOB(), txt.split('\n')[0].slice(0, 90)); }
+      const calls = parts.filter((p) => p.functionCall);
+      if (!calls.length) return finishTurn(txt || 'Fertig.', false);
+      const resp = [], imgs = [];
+      for (const c of calls) {
+        const name = c.functionCall.name; t.tools++;
+        bumpJob(JOB(), TOOL_VERB[name] || 'Arbeitet…');
+        let res;
+        try { res = GEM_SKIP.test(name) ? { content: [{ type: 'text', text: 'Diese Funktion ist hier nicht verfügbar.' }] } : await callTool(name, gemFixArgs(name, c.functionCall.args), 'Gemini'); }
+        catch (e) { res = { content: [{ type: 'text', text: '❌ ' + e.message }], isError: true }; }
+        const texts = (res.content || []).filter((x) => x.type === 'text').map((x) => x.text).join('\n');
+        resp.push({ functionResponse: { name, response: { result: texts.slice(0, 30000), isError: !!res.isError } } });
+        for (const x of res.content || []) if (x.type === 'image') imgs.push({ inlineData: { mimeType: x.mimeType || 'image/jpeg', data: x.data } });
+      }
+      G.contents.push({ role: 'user', parts: [...resp, ...(imgs.length ? [{ text: `(${imgs.length} Bild(er) zu den Funktionsergebnissen oben, in derselben Reihenfolge wie die Zeitangaben)` }, ...imgs] : [])] });
+    }
+    finishTurn(t.lastText || 'Ich habe zu viele Schritte gebraucht – bitte den Auftrag kleiner machen.', !t.lastText);
+  } catch (e) {
+    if (e.name === 'AbortError' || t.stopped) return finishTurn('Abgebrochen.', false);
+    log('Gemini-Fehler: ' + e.message);
+    finishTurn('Gemini-Fehler: ' + e.message, true);
+  }
 }
 
 /* ───────── Automatische Video-Analyse beim Laden ───────── */
@@ -375,7 +522,7 @@ function wantAnalysis() {
   if (S.analysis && S.analysis.key === key) return;
   try { S.analysis = { key, data: JSON.parse(fs.readFileSync(path.join(ANALYSIS_DIR, key + '.json'), 'utf8')) }; broadcast('live', liveInfo()); return; } catch {}
   S.analysis = null;
-  if (!S.claude || process.env.VIBEEDIT_NO_ANALYSIS) return;
+  if (!autoName() || process.env.VIBEEDIT_NO_ANALYSIS) return;
   S.analysisPending = key;
   deliverInbox();
 }
@@ -388,8 +535,8 @@ function runAnalysis() {
   const key = S.analysisPending; S.analysisPending = null;
   if (!key || !S.video || videoKey() !== key) return;
   const A = S.auto; A.running = true; S.analyzing = true;
-  startJob('Claude Code', 'Video-Analyse', true, []);
-  bumpJob('Claude Code', 'Claude schaut sich dein Video an…');
+  startJob(JOB(), 'Video-Analyse', true, []);
+  bumpJob(JOB(), `${autoName()} schaut sich dein Video an…`);
   broadcast('live', liveInfo());
   const t = { msgs: [], prompt: ANALYZE_PROMPT(S.video), t0: performance.now(), first: 0, tools: 0, lastText: '', knowsKey: key };
   t.onResult = (reply, isErr, ms) => {
@@ -408,8 +555,8 @@ function runAnalysis() {
   sendTurn(t);
 }
 // Vorwärmen: Claude schon starten, bevor die erste Nachricht kommt
-function warmAuto() { if (S.claude && !S.auto.proc && !S.listeners.length) { try { agentProc(); } catch {} } }
-function stopAuto() { const A = S.auto; if (A.turn) A.turn.stopped = true; if (A.proc) { try { A.proc.kill('SIGTERM'); } catch {} } }
+function warmAuto() { if (provider() === 'claude' && S.claude && !S.auto.proc && !S.listeners.length) { try { agentProc(); } catch {} } }
+function stopAuto() { const A = S.auto; if (A.turn) { A.turn.stopped = true; if (A.turn.abort) A.turn.abort.abort(); } if (A.proc) { try { A.proc.kill('SIGTERM'); } catch {} } }
 function userMessage(text) {
   const m = pushChat({ role: 'user', text: String(text).slice(0, 4000), status: 'queued' });
   S.inbox.push(m);
@@ -1180,8 +1327,15 @@ function createServer(TOKEN) {
           case '/api/ui/autocaptions': { const b = await readJson(req); return json(res, 200, await callTool('auto_captions', b, 'Du')); }
           case '/api/ui/aimode': { const b = await readJson(req); setAiMode(b.mode); return json(res, 200, { mode: aiMode() }); }
           case '/api/ui/closevideo': { S.video = null; S.project = M.defaultProject(); S.undo = []; S.redo = []; S.rev++; S.analysis = null; save(); broadcast('state', fullState()); activity({ agent: 'Du', kind: 'open', title: 'Video entfernt', status: 'done' }); return json(res, 200, {}); }
+          case '/api/ui/provider': { const b = await readJson(req); setProvider(b.provider); return json(res, 200, { provider: provider() }); }
+          case '/api/ui/gemini-key': {
+            const b = await readJson(req), key = String(b.key || '').trim();
+            if (!/^[A-Za-z0-9_\-]{20,}$/.test(key)) return json(res, 400, { error: 'Das sieht nicht nach einem Gemini-Schlüssel aus (beginnt meist mit „AIza…“).' });
+            try { const model = await geminiPickModels(key); saveGeminiKey(key); setProvider('gemini'); return json(res, 200, { ok: true, model }); }
+            catch (e) { return json(res, 400, { error: e.message }); }
+          }
           case '/api/ui/stop': { stopAuto(); return json(res, 200, {}); }
-          case '/api/ui/newchat': { stopAuto(); S.auto.session = null; S.auto.knows = null; setTimeout(warmAuto, 800); S.chat = []; S.inbox = []; broadcast('chat-reset', {}); broadcast('live', liveInfo()); return json(res, 200, {}); }
+          case '/api/ui/newchat': { stopAuto(); S.auto.session = null; S.auto.knows = null; S.gem = null; setTimeout(warmAuto, 800); S.chat = []; S.inbox = []; broadcast('chat-reset', {}); broadcast('live', liveInfo()); return json(res, 200, {}); }
           case '/api/admin/agent-reload': { S.auto.noToken = false; stopAuto(); setTimeout(warmAuto, 800); return json(res, 200, { ok: true }); }
           case '/api/admin/shutdown': { json(res, 200, { ok: true }); setTimeout(() => process.exit(0), 100); return; }
           case '/api/ui/playhead': { const b = await readJson(req); S.playhead = +b.t; return json(res, 200, {}); }
