@@ -131,7 +131,7 @@ Claude / Codex  ──MCP (stdio)──▶  mcp.js  ──HTTP──▶  Vibeedi
 
 - **„KI nicht verbunden“:** Claude/Codex nach `npm run setup` komplett neu starten. Im Tab „Verbinden“ siehst du den Status aller Teile.
 - **Chat-Nachricht „wartet auf KI“:** Claude Code wurde nicht gefunden. Installieren und mit `claude` einmal anmelden, dann Vibeedit neu öffnen. Oder den Live-Modus (Variante A2) starten.
-- **„Claude Code ist nicht angemeldet“ / „OAuth session expired“:** Im Terminal `cd ~/Vibeedit && npm run login`, im Browser bestätigen und den angezeigten Schlüssel einfügen. Danach klappt es sofort, ohne Neustart.
+- **„Claude Code ist nicht angemeldet“ / „OAuth session expired“:** Im Terminal `cd ~/Vibeedit && npm run login`, im Browser bestätigen. Vibeedit übernimmt den Schlüssel selbst, prüft, ob Claude wirklich antwortet, und zeigt sonst den genauen Fehler.
 - **Mikrofon geht nicht:** Systemeinstellungen → Datenschutz & Sicherheit → Mikrofon → Chrome einschalten. Außerdem in Chrome links in der Adressleiste das Mikrofon erlauben. Am zuverlässigsten mit `brew install whisper-cpp`.
 - **Neue Funktionen fehlen nach dem Update:** Vibeedit ersetzt eine alte, noch laufende Version jetzt automatisch. Falls nicht: Mac neu starten.
 - **Desktop-Programm fehlt:** `npm run desktop` im Vibeedit-Ordner.

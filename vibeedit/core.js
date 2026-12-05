@@ -239,7 +239,9 @@ function agentProc() {
     '--strict-mcp-config', '--mcp-config', cfg, ...(A.session ? ['--resume', A.session] : []), '--allowedTools', ...tools];
   const env = { ...process.env, PATH: [path.dirname(process.execPath), path.dirname(S.claude), '/opt/homebrew/bin', '/usr/local/bin', process.env.PATH || '/usr/bin:/bin'].join(':') };
   // Langlebiger Login-Token aus „npm run login“ (claude setup-token) – zuverlässiger als die normale Anmeldung im Hintergrund
-  try { const tok = fs.readFileSync(TOKEN_FILE, 'utf8').trim(); if (tok) env.CLAUDE_CODE_OAUTH_TOKEN = tok; } catch {}
+  A.withToken = false;
+  if (!A.noToken) { try { const tok = fs.readFileSync(TOKEN_FILE, 'utf8').replace(/\s+/g, ''); if (tok) { env.CLAUDE_CODE_OAUTH_TOKEN = tok; A.withToken = true; } } catch {} }
+  else delete env.CLAUDE_CODE_OAUTH_TOKEN;
   const proc = spawn(S.claude, args, { cwd: AGENT_DIR, env, stdio: ['pipe', 'pipe', 'pipe'] });
   A.proc = proc; A.err = ''; A.resumed = !!A.session;
   let out = '';
@@ -260,7 +262,7 @@ function agentProc() {
       if (ev.type === 'result') {
         const r = ev.result != null ? String(ev.result) : t.lastText;
         // Anmeldefehler: verständlich erklären und Prozess beenden, damit der nächste Versuch neue Zugangsdaten liest
-        if (ev.is_error && isAuthErr(r)) { finishTurn(AUTH_HELP, true); try { proc.kill('SIGTERM'); } catch {} }
+        if (ev.is_error && isAuthErr(r)) { try { proc.kill('SIGTERM'); } catch {} authFailed(t, r); }
         else finishTurn(r, !!ev.is_error);
       }
     }
@@ -275,11 +277,21 @@ function agentProc() {
     if (A.resumed && !t.retried && !t.first && /session|conversation/i.test(e) && /not found|no conversation|invalid/i.test(e)) { A.session = null; t.retried = true; return sendTurn(t); }
     if (t.stopped) return finishTurn('Abgebrochen.', false);
     const tail = e.split('\n').slice(-3).join(' ').slice(0, 300);
-    finishTurn(isAuthErr(tail) ? AUTH_HELP : `Claude konnte die Anfrage nicht bearbeiten${tail ? ': ' + tail : '.'}`, true);
+    if (isAuthErr(tail)) return authFailed(t, tail);
+    finishTurn( `Claude konnte die Anfrage nicht bearbeiten${tail ? ': ' + tail : '.'}`, true);
   };
   proc.on('error', (e) => { A.err += e.message; gone(); });
   proc.on('close', gone);
   return proc;
+}
+// Anmeldefehler: einmal mit der anderen Anmeldung probieren (Vibeedit-Schlüssel ↔ normale Claude-Anmeldung), sonst erklären
+function authFailed(t, detail) {
+  const A = S.auto;
+  const hasTok = fs.existsSync(TOKEN_FILE);
+  if (!t.authRetried && (A.withToken || hasTok)) { t.authRetried = true; A.noToken = A.withToken; if (A.proc) { try { A.proc.kill('SIGTERM'); } catch {} } return sendTurn(t); }
+  A.noToken = false;
+  log('Anmeldefehler: ' + String(detail).slice(0, 300));
+  finishTurn(AUTH_HELP + '\n\nDetails: ' + String(detail).replace(/\s+/g, ' ').slice(0, 200), true);
 }
 function sendTurn(t) {
   const proc = agentProc();
@@ -946,7 +958,7 @@ function createServer(TOKEN) {
           case '/api/ui/autocaptions': { const b = await readJson(req); return json(res, 200, await callTool('auto_captions', b, 'Du')); }
           case '/api/ui/stop': { stopAuto(); return json(res, 200, {}); }
           case '/api/ui/newchat': { stopAuto(); S.auto.session = null; setTimeout(warmAuto, 800); S.chat = []; S.inbox = []; broadcast('chat-reset', {}); broadcast('live', liveInfo()); return json(res, 200, {}); }
-          case '/api/admin/agent-reload': { stopAuto(); setTimeout(warmAuto, 800); return json(res, 200, { ok: true }); }
+          case '/api/admin/agent-reload': { S.auto.noToken = false; stopAuto(); setTimeout(warmAuto, 800); return json(res, 200, { ok: true }); }
           case '/api/admin/shutdown': { json(res, 200, { ok: true }); setTimeout(() => process.exit(0), 100); return; }
           case '/api/ui/playhead': { const b = await readJson(req); S.playhead = +b.t; return json(res, 200, {}); }
           case '/api/agent/hello': { const b = await readJson(req); const a = agentEntry(b.agent); if (b.bye) a.lastSeen = 0; broadcast('agents', agentList()); broadcast('live', liveInfo()); return json(res, 200, { ok: true }); }
