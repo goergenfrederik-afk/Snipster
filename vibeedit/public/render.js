@@ -215,9 +215,37 @@
     c.restore();
   }
 
+  // Umriss-Punkte zwischen Keyframes interpolieren (gleiche Punktzahl → punktweise, sonst nächster Keyframe)
+  function samplePoly(track, t) {
+    const k = (track || []).filter((p) => Array.isArray(p.pts) && p.pts.length >= 3).sort((a, b) => a.t - b.t);
+    if (!k.length || t < k[0].t - 0.25 || t > k[k.length - 1].t + 0.25) return null;
+    if (t <= k[0].t) return k[0].pts; if (t >= k[k.length - 1].t) return k[k.length - 1].pts;
+    let i = 0; while (i < k.length - 1 && k[i + 1].t < t) i++;
+    const a = k[i], b = k[i + 1], f = (t - a.t) / Math.max(1e-6, b.t - a.t);
+    if (a.pts.length !== b.pts.length) return f < 0.5 ? a.pts : b.pts;
+    return a.pts.map((p, j) => [p[0] + (b.pts[j][0] - p[0]) * f, p[1] + (b.pts[j][1] - p[1]) * f]);
+  }
   function drawHighlight(c, L, t, W, H) {
-    const col = L.color || '#ff2d2d', alpha = num(L.alpha, 0.45), shape = L.shape || 'box';
+    const col = L.color || '#ff2d2d', shape = L.shape || 'box', tint = L.mode === 'tint', alpha = num(L.alpha, tint ? 0.85 : 0.45);
     for (const o of L.objects || []) {
+      // Umfärben: Farbe übernehmen, Helligkeit/Struktur des Videos behalten (wirkt wie echt eingefärbt)
+      if (shape === 'poly' || tint) {
+        const pts = shape === 'poly' ? samplePoly(o.track, t) : null;
+        const s = pts ? null : sampleTrack(o.track, t, ['x', 'y', 'w', 'h']);
+        if (!pts && !s) continue;
+        c.save(); c.beginPath();
+        if (pts) { pts.forEach(([px, py], j) => (j ? c.lineTo(px * W, py * H) : c.moveTo(px * W, py * H))); c.closePath(); }
+        else { const w = Math.max(0.005, num(s.w, 0.06)) * W, h = Math.max(0.005, num(s.h, 0.06)) * H; if (shape === 'ellipse') c.ellipse(s.x * W, s.y * H, w / 2, h / 2, 0, 0, 7); else rr(c, s.x * W - w / 2, s.y * H - h / 2, w, h, Math.min(w, h) * 0.18); }
+        c.fillStyle = col;
+        const feather = num(L.feather, 0.006) * H; if (feather > 0.5) c.filter = `blur(${feather.toFixed(1)}px)`;
+        if (tint) { c.globalCompositeOperation = 'color'; c.globalAlpha *= alpha; c.fill(); c.globalCompositeOperation = 'soft-light'; c.globalAlpha *= 0.5; c.fill(); }
+        else if (shape !== 'poly' || L.fill !== false) { c.globalAlpha *= alpha; c.fill(); }
+        c.filter = 'none';
+        if (!tint && shape === 'poly') { c.globalAlpha = 0.95; c.strokeStyle = col; c.lineWidth = Math.max(2, H * 0.003); c.stroke(); }
+        c.restore();
+        if (pts && o.label) { const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]); labelAbove(c, o.label, ((Math.min(...xs) + Math.max(...xs)) / 2) * W, Math.min(...ys) * H, H); }
+        continue;
+      }
       const s = sampleTrack(o.track, t, ['x', 'y', 'w', 'h']); if (!s) continue;
       const w = Math.max(0.005, num(s.w, 0.06)) * W, h = Math.max(0.005, num(s.h, 0.06)) * H, x = s.x * W - w / 2, y = s.y * H - h / 2;
       c.save(); c.fillStyle = col; c.strokeStyle = col; c.lineWidth = Math.max(2, H * 0.003);
@@ -548,5 +576,10 @@
     c.restore();
   }
 
-  self.VERender = { renderFrame, sampleTrack, filterString, LOOKS };
+  // Muss dieses Bild überhaupt bemalt werden? (sonst geht es im Export direkt durch ffmpeg)
+  function needsRender(project, t) {
+    if (filterString(project.filter) || (project.filter && project.filter.vignette > 0)) return true;
+    return project.layers.some((L) => L.visible !== false && t >= L.start - 0.05 && t <= L.end + 0.05);
+  }
+  self.VERender = { renderFrame, sampleTrack, filterString, LOOKS, needsRender };
 })();

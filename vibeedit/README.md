@@ -67,6 +67,8 @@ Die genauen Befehle mit deinen Pfaden stehen im Editor unter **„KI verbinden�
 4. „Stopp“ bricht ab, „Neuer Chat“ fängt ein frisches Gespräch an.
 5. **🧠 Schlau / ⚡ Schnell** oben im Chat: *Schlau* nutzt das stärkste Claude-Modell und denkt gründlich nach. Das ist am besten zum Erkennen und Markieren von Dingen im Video. *Schnell* reicht für Text, Looks und Export.
 
+Sobald du ein Video öffnest, **schaut Claude es sich automatisch an** (ca. 30–60 s, im Kreis auf dem Video zu sehen) und merkt sich alle Szenen und Elemente mit Farbe und Position. Die Analyse wird pro Video gespeichert. Danach setzt er Wünsche wie *„Mach den Teppich blau“* sofort um, und zwar als echtes Umfärben, bei dem die Struktur des Teppichs erhalten bleibt.
+
 Claude sieht sich bei jedem Auftrag das **ganze Video** an (Werkzeug `watch_video`). Dafür bekommt er in etwa 1 Sekunde Kontaktbögen mit 2 Bildern pro Sekunde, jedes mit Zeitstempel, dazu eine Liste der Szenen. Danach schaut er sich die passenden Stellen genauer an und prüft am Ende sein Ergebnis.
 
 Voraussetzung: Claude Code ist installiert (`npm i -g @anthropic-ai/claude-code`). Einmalig `npm run login` im Vibeedit-Ordner ausführen. Das erzeugt mit `claude setup-token` eine Anmeldung, die ein Jahr gilt und nur auf deinem Mac in `~/.vibeedit/claude-token` liegt. `npm run setup` fragt das beim ersten Mal automatisch ab.
@@ -93,6 +95,8 @@ Einfache Befehle wie *„Mach Untertitel“*, *„Quality Booster an“*, *„Ki
 3. Die KI antwortet z. B.: *„Fertig, Vorschau in 0,04 s aktualisiert, Auftrag gesamt 14,2 s.“*
 
 ### Per Klick
+
+**Zeitleiste wie in CapCut:** Den weißen Strich verschiebst du, indem du ihn ziehst oder auf die Zeitskala oben klickst. Ein Klick auf das Video oder eine Ebene wählt sie aus, ohne zu springen. „🗑 Löschen“ oder ⌫ entfernt das Ausgewählte.
 
 Im Tab **„✦ Effekte“** fügt ein Klick auf eine Karte den Effekt an der aktuellen Stelle ein. In den Untertiteln kannst du links im Inspector auf jedes Wort klicken: hervorheben, unterstreichen, durchstreichen, färben, ändern, entfernen.
 

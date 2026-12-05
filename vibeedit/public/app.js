@@ -97,7 +97,8 @@ function setProject(p, rev) {
   st.project = normalize(p, dur());
   st.rev = rev;
   video.playbackRate = st.project.speed;
-  if (st.selected && !getLayer(st.selected)) st.selected = null;
+  if (st.selected && st.selected !== '__video' && !getLayer(st.selected)) st.selected = null;
+  renderTlBar();
   drawNow();
   renderLayers(); renderTimeline();
   if (document.activeElement && $('inspector').contains(document.activeElement)) st.inspDirty = true; else renderInspector();
@@ -120,8 +121,22 @@ function loadVideo() {
   for (const b of ['bPlay', 'bExport', 'bAdd']) $(b).disabled = !v;
   if (!v) { video.removeAttribute('src'); video.load(); renderDoc(); return; }
   const src = `/media/current?token=${TOKEN}&v=${v.rev}`;
+  // Video einmal komplett in den Speicher laden: Vorschau, Frame-Analyse und Filmstreifen teilen sich dann keine
+  // Netzwerkverbindungen mehr (sonst blockiert Chrome nach vielen Sprüngen und das Video spielt nicht mehr ab)
+  const rev = v.rev;
+  if (st.blobUrl) { URL.revokeObjectURL(st.blobUrl); st.blobUrl = null; }
   video.src = src; cap.src = src; thumbV.src = src;
+  if (!v.size || v.size < 600e6) {
+    fetch(src).then((r) => (r.ok ? r.blob() : null)).then((b) => {
+      if (!b || !st.video || st.video.rev !== rev) return;
+      const url = URL.createObjectURL(b), t = video.currentTime, playing = !video.paused;
+      st.blobUrl = url;
+      const swap = (el, keep) => { el.src = url; if (keep) el.addEventListener('loadedmetadata', () => { el.currentTime = t; if (playing) el.play().catch(() => {}); }, { once: true }); };
+      swap(video, true); swap(cap); swap(thumbV);
+    }).catch(() => {});
+  }
   video.onloadedmetadata = () => {
+    if (st.loadedRev === v.rev) return; // nur Quelle gewechselt (Speicher statt Netzwerk) – nichts neu aufbauen
     const s = Math.min(1, 1920 / Math.max(video.videoWidth, video.videoHeight));
     canvas.width = Math.round(video.videoWidth * s); canvas.height = Math.round(video.videoHeight * s);
     st.loadedRev = v.rev;
@@ -130,7 +145,14 @@ function loadVideo() {
     video.currentTime = Math.max(0.01, trimStart());
     renderTimeline(); renderLayers(); renderInspector(); renderDoc();
   };
-  video.onerror = () => toast('Dieses Video kann der Browser nicht abspielen. Tipp: als MP4 (H.264) speichern.', { err: true, timeout: 8000 });
+  // Bei Lade-/Netzwerkfehlern still neu laden statt aufzugeben; nur echte Format-Probleme melden
+  let retries = 0;
+  video.onerror = () => {
+    const code = video.error && video.error.code;
+    if (code !== 4 && retries < 3 && st.video) { retries++; const t = video.currentTime; setTimeout(() => { video.src = st.blobUrl || src; video.addEventListener('loadedmetadata', () => { video.currentTime = t; }, { once: true }); }, 300); return; }
+    if (code === 4 && !st.loadedRev) toast('Dieses Video kann der Browser nicht abspielen. Tipp: als MP4 (H.264) speichern.', { err: true, timeout: 8000 });
+    else if (code !== 4) toast('Video konnte nicht geladen werden – bitte Vibeedit neu öffnen.', { err: true, timeout: 8000 });
+  };
 }
 
 function renderDoc() {
@@ -191,7 +213,20 @@ function renderLayers() {
 const svg = (inner) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.innerHTML = inner; return s; };
 const svgEye = (on) => svg(on ? '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>' : '<path d="M3 3l18 18M10.6 5.1A9.8 9.8 0 0112 5c6 0 10 7 10 7a17 17 0 01-3 3.7M6.6 6.6A17 17 0 002 12s4 7 10 7a9.6 9.6 0 005.4-1.6"/>');
 const svgTrash = () => svg('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12M9 7V4h6v3"/>');
-function select(id) { st.selected = id; renderLayers(); renderTimeline(); renderInspector(); }
+function select(id) { st.selected = id; renderLayers(); renderTimeline(); renderInspector(); renderTlBar(); }
+function renderTlBar() {
+  const id = st.selected, L = id && id !== '__video' ? getLayer(id) : null;
+  $('film').classList.toggle('sel', id === '__video');
+  $('tlbar').hidden = !(L || (id === '__video' && st.video));
+  $('tlSelName').textContent = id === '__video' ? 'Video ausgewählt' : L ? L.name : '';
+}
+function deleteSelected() {
+  if (st.selected === '__video') {
+    if (!st.video || !confirm('Video aus Vibeedit entfernen? (Die Datei auf deinem Mac bleibt erhalten.)')) return;
+    st.selected = null; renderTlBar(); return api('/api/ui/closevideo');
+  }
+  if (st.selected) removeLayer(st.selected);
+}
 function removeLayer(id) {
   const L = getLayer(id); if (!L) return;
   st.project.layers = st.project.layers.filter((l) => l.id !== id);
@@ -635,21 +670,35 @@ async function runExport({ id, mode, fps, frames, start, speed, width, height })
     // OffscreenCanvas: JPEG-Kodierung wartet nicht auf freie Zeit im Haupt-Thread
     const oc = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(W, Hh) : Object.assign(document.createElement('canvas'), { width: W, height: Hh });
     const o = oc.getContext('2d');
-    const toJpeg = () => (oc.convertToBlob ? oc.convertToBlob({ type: 'image/jpeg', quality: 0.92 }) : new Promise((r) => oc.toBlob(r, 'image/jpeg', 0.92)));
+    const toJpeg = () => (oc.convertToBlob ? oc.convertToBlob({ type: 'image/jpeg', quality: 0.88 }) : new Promise((r) => oc.toBlob(r, 'image/jpeg', 0.88)));
     st.exporting = true;
     try {
-    // ffmpeg liefert die Originalframes der Reihe nach, wir zeichnen nur die Effekte darauf (Pipeline: Laden ‖ Zeichnen ‖ Senden)
+    // ffmpeg liefert die Originalframes; bemalt werden nur Bilder mit Effekten, der Rest geht direkt durch (schnell)
     const tokenH = { 'x-vibeedit-token': TOKEN };
-    const getSrc = async () => { const r = await fetch(`/api/ui/export/src?id=${id}`, { headers: tokenH }); if (r.status === 204) return null; if (!r.ok) throw new Error('Export abgebrochen'); return createImageBitmap(await r.blob()); };
-    let next = getSrc(), sending = null;
-    for (let i = 0; ; i++) {
-      const bmp = await next; if (!bmp) break;
-      next = getSrc();
-      const t = Math.min(d - 0.001, start + (i / fps) * speed);
-      renderFrame(o, bmp, t, project, W, Hh, { duration: d, noEnhance: true }); bmp.close();
-      const blob = await toJpeg();
+    const tOf = (i) => Math.min(d - 0.001, start + (i / fps) * speed);
+    let plan = ''; for (let i = 0; i < frames + 4; i++) plan += VERender.needsRender(project, tOf(i)) ? '1' : '0';
+    await fetch(`/api/ui/export/plan?id=${id}`, { method: 'POST', headers: tokenH, body: plan });
+    const getBatch = async () => {
+      const r = await fetch(`/api/ui/export/src?id=${id}&n=12`, { headers: tokenH });
+      if (r.status === 204) return null; if (!r.ok) throw new Error('Export abgebrochen');
+      const ab = await r.arrayBuffer(), dv = new DataView(ab), out = [];
+      for (let o = 0; o + 8 <= ab.byteLength;) { const i = dv.getUint32(o, true), n = dv.getUint32(o + 4, true); out.push({ i, bmp: createImageBitmap(new Blob([new Uint8Array(ab, o + 8, n)], { type: 'image/jpeg' })) }); o += 8 + n; }
+      return out;
+    };
+    let next = getBatch(), sending = null;
+    for (;;) {
+      const batch = await next; if (!batch) break;
+      next = getBatch();
+      const blobs = [];
+      for (const f of batch) {
+        const bmp = await f.bmp;
+        renderFrame(o, bmp, tOf(f.i), project, W, Hh, { duration: d, noEnhance: true }); bmp.close();
+        blobs.push(toJpeg().then((b) => [f.i, b])); // JPEG-Kodierung läuft parallel weiter
+      }
+      const parts = [];
+      for (const [i, b] of await Promise.all(blobs)) { const h = new DataView(new ArrayBuffer(8)); h.setUint32(0, i, true); h.setUint32(4, b.size, true); parts.push(h.buffer, b); }
       if (sending && !(await sending).ok) throw new Error('Export abgebrochen');
-      sending = fetch(`/api/ui/export/frame?id=${id}&i=${i}`, { method: 'POST', headers: tokenH, body: blob });
+      sending = fetch(`/api/ui/export/frames?id=${id}`, { method: 'POST', headers: tokenH, body: new Blob(parts) });
     }
     if (sending && !(await sending).ok) throw new Error('Export abgebrochen');
     return {};
@@ -877,7 +926,7 @@ function renderLive() {
   b.className = 'livebar' + (who || lv.auto ? ' on' : '');
   b.innerHTML = '';
   if (!who && lv.auto) {
-    b.append(el('div', { class: 'st' }, el('span', { class: 'dot' }), el('span', {}, el('b', {}, 'Claude'), lv.autoBusy ? ' arbeitet an deiner Anfrage…' : ' ist bereit – schreib oder sprich einfach.'),
+    b.append(el('div', { class: 'st' }, el('span', { class: 'dot' }), el('span', {}, el('b', {}, 'Claude'), lv.analyzing ? ' schaut sich dein Video an und analysiert alles… (du kannst schon schreiben)' : lv.autoBusy ? ' arbeitet an deiner Anfrage…' : lv.analyzed ? ' kennt dein Video – schreib oder sprich einfach.' : ' ist bereit – schreib oder sprich einfach.'),
       lv.autoBusy ? el('a', { style: 'margin-left:auto', onclick: () => api('/api/ui/stop') }, 'Stopp') : el('a', { style: 'margin-left:auto', title: 'Claude vergisst den bisherigen Verlauf', onclick: () => api('/api/ui/newchat') }, 'Neuer Chat')),
       el('div', { class: 'aimode' },
         ...[['smart', '🧠 Schlau', 'Stärkstes Modell, denkt gründlich nach – am besten fürs Erkennen und Markieren'], ['fast', '⚡ Schnell', 'Flinkeres Modell – gut für einfache Sachen wie Text, Look, Export']].map(([m, label, tip]) =>
@@ -1145,14 +1194,26 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowLeft') step(e.shiftKey ? -1 : -1 / 30);
   else if (e.key === 'ArrowRight') step(e.shiftKey ? 1 : 1 / 30);
   else if (e.key === 'Home') $('bStart').click();
-  else if ((e.key === 'Backspace' || e.key === 'Delete') && st.selected) removeLayer(st.selected);
+  else if ((e.key === 'Backspace' || e.key === 'Delete') && st.selected) deleteSelected();
   else if (e.key === 'Escape') select(null);
   else if (!mod && e.key.toLowerCase() === 'm') { e.preventDefault(); if (e.repeat) return; if (rec) { if (!rec.starting) rec.stop(); } else { micDown = performance.now(); startMic(); } }
   else if (e.key === 'Enter' && $('chatIn').value.trim()) { e.preventDefault(); sendChat($('chatIn').value); }
 });
 document.addEventListener('focusout', () => setTimeout(() => { if (st.inspDirty && !$('inspector').contains(document.activeElement)) renderInspector(); }, 0));
 let rz; window.addEventListener('resize', () => { renderTimeline(); clearTimeout(rz); rz = setTimeout(makeFilmstrip, 250); });
-scrubber($('ruler')); scrubber($('film')); scrubber($('tracks'));
+scrubber($('ruler'));
+// Wie in CapCut: Klick auf das Video wählt es aus (springt nicht), der Strich wird nur selbst gezogen
+$('film').addEventListener('pointerdown', (ev) => { if (ev.target.classList.contains('trim-h') || !st.video) return; select('__video'); });
+$('tracks').addEventListener('pointerdown', (ev) => { if (ev.target === $('tracks') || ev.target.classList.contains('track')) select(null); });
+$('playhead').addEventListener('pointerdown', (ev) => {
+  if (!st.loadedRev) return; ev.preventDefault(); ev.stopPropagation();
+  const r = $('ruler').getBoundingClientRect(), wasPlaying = !video.paused; video.pause();
+  $('playhead').classList.add('drag');
+  const seek = (e) => { video.currentTime = xToTime(e.clientX - r.left); };
+  const up = () => { $('playhead').classList.remove('drag'); window.removeEventListener('pointermove', seek); window.removeEventListener('pointerup', up); if (wasPlaying) video.play(); };
+  window.addEventListener('pointermove', seek); window.addEventListener('pointerup', up);
+});
+$('tlDel').onclick = () => deleteSelected();
 trimDrag($('trimL'), 'l'); trimDrag($('trimR'), 'r');
 
 buildAddMenu(); canvasDrag(); renderFx(); initChat(); updateMute(); connect(); requestAnimationFrame(loop);

@@ -38,7 +38,9 @@ TYPEN:
     anim (rein): "pop"|"fade"|"slide"|"bounce"|"zoom"|"blur"|"spin"|"typewriter"|"glitch"|"wave"|"none", out (raus): "fade"|"pop"|"slide"|"zoom"|"blur"|null, track?:[{t,x,y}]}
 - captions: Untertitel, aktuelles Wort hervorgehoben. {segments:[{start,end,text, words?:[{start,end}] (Zeit je Wort, optional)}], style:"tiktok"|"box"|"karaoke"|"pop"|"minimal"|"neon", y:0.74, size:0.052, color, highlightColor:"#ffd400", uppercase:true, font}
     Wort-Markierungen im text: *wort* = hervorheben, _wort_ = unterstreichen, ~wort~ = durchstreichen, [#ff0000]wort = eigene Farbe. Für einzelne Wörter am besten das Tool caption_words nutzen.
-- highlight: Objekte farbig markieren. {color:"#ff2d2d", alpha:0.45, shape:"box"|"ellipse"|"outline"|"brackets", objects:[{label?, track:[{t,x,y,w,h}]}]}
+- highlight: Objekte farbig markieren ODER umfärben. {color:"#ff2d2d", alpha:0.45, shape:"box"|"ellipse"|"outline"|"brackets"|"poly", mode?:"tint", feather?:0.006, objects:[{label?, track:[{t,x,y,w,h}] ODER bei shape "poly": track:[{t, pts:[[x,y],[x,y],…]}]}]}
+    mode:"tint" = echt UMFÄRBEN („mach den Teppich blau“, „Flasche rot“): Farbe wird übernommen, Struktur/Helligkeit des Videos bleibt – sieht aus wie wirklich eingefärbt (alpha 0.85).
+    shape:"poly" = genauer Umriss als Polygon (6–16 Punkte, normalisiert) – ideal für Flächen wie Teppich, Boden, Wand, Kleidung. Gleiche Punktzahl in allen Keyframes, dann wird weich interpoliert.
 - spotlight: alles abdunkeln außer Objekten. {dim:0.6, shape:"ellipse"|"box", objects:[{track:[{t,x,y,w,h}]}]}
 - blur: Bereiche verpixeln/weichzeichnen (Gesichter, Kennzeichen). {mode:"pixelate"|"blur", amount:0.03, objects:[{track:[{t,x,y,w,h}]}]}
 - line: Linie/Pfeil, wächst beim Erscheinen. {x1,y1,x2,y2 ODER track:[{t,x1,y1,x2,y2}], color, width:0.005, arrow:true, dash:false}
@@ -125,10 +127,10 @@ function broadcast(event, data) {
   const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   for (const c of S.clients.values()) c.res.write(msg);
 }
-const publicVideo = () => S.video && { name: S.video.name, rev: S.video.rev, duration: S.video.duration, width: S.video.width, height: S.video.height, path: S.video.path };
+const publicVideo = () => S.video && { name: S.video.name, rev: S.video.rev, size: (() => { try { return fs.statSync(S.video.path).size; } catch { return 0; } })(), duration: S.video.duration, width: S.video.width, height: S.video.height, path: S.video.path };
 const agentList = () => [...S.agents.values()].filter((a) => a.name !== 'Du' && Date.now() - a.lastSeen < 45000).map((a) => ({ name: a.name, kind: a.kind, busy: !!a.busy, live: isLive(a) }));
 const isLive = (a) => S.listeners.some((l) => l.agent === a.name) || Date.now() - (a.liveAt || 0) < 15 * 60 * 1000 && !a.liveEnded;
-const liveInfo = () => ({ auto: S.claude ? 'Claude' : null, aiMode: aiMode(), autoBusy: S.auto.running, listening: [...new Set(S.listeners.map((l) => l.agent))], live: [...S.agents.values()].filter((a) => a.name !== 'Du' && Date.now() - a.lastSeen < 45000 && isLive(a)).map((a) => a.name), queued: S.inbox.length });
+const liveInfo = () => ({ auto: S.claude ? 'Claude' : null, aiMode: aiMode(), analyzing: !!S.analyzing, analyzed: !!S.analysis, autoBusy: S.auto.running, listening: [...new Set(S.listeners.map((l) => l.agent))], live: [...S.agents.values()].filter((a) => a.name !== 'Du' && Date.now() - a.lastSeen < 45000 && isLive(a)).map((a) => a.name), queued: S.inbox.length });
 function fullState() {
   return { project: S.project, rev: S.rev, video: publicVideo(), canUndo: S.undo.length > 0, canRedo: S.redo.length > 0, agents: agentList(), activity: S.activity.slice(-60), chat: S.chat.slice(-80), live: liveInfo(), job: S.job && jobOut(), whisper: !!S.whisper, ffmpeg: !!S.ffmpeg, stats: statsOut(), exportDir: EXPORT_DIR, version: VERSION, setup: { node: process.execPath, mcp: path.join(__dirname, 'mcp.js'), dir: __dirname, platform: process.platform } };
 }
@@ -202,6 +204,7 @@ function deliverInbox() {
   }
   // Niemand im Live-Modus? Dann übernimmt die eingebaute KI (Claude Code im Hintergrund).
   if (S.inbox.length && !S.listeners.length && S.claude && !S.auto.running) runAuto(S.inbox.splice(0));
+  else if (S.analysisPending && !S.inbox.length && !S.listeners.length && S.claude && !S.auto.running) runAnalysis();
   broadcast('live', liveInfo());
 }
 
@@ -210,7 +213,7 @@ const AGENT_DIR = path.join(HOME, 'agent');
 function detectClaude() {
   const h = os.homedir();
   const cands = [process.env.CLAUDE_PATH, path.join(h, '.local/bin/claude'), path.join(h, '.claude/local/claude'), '/opt/homebrew/bin/claude', '/usr/local/bin/claude', path.join(h, '.npm-global/bin/claude'), path.join(h, '.bun/bin/claude'), path.join(h, 'Library/pnpm/claude'), 'claude'].filter(Boolean);
-  const done = (p) => { S.claude = p; broadcast('live', liveInfo()); setTimeout(warmAuto, 500); };
+  const done = (p) => { S.claude = p; broadcast('live', liveInfo()); setTimeout(warmAuto, 500); setTimeout(wantAnalysis, 1500); };
   (function next(i) {
     if (i >= cands.length) {
       // Letzter Versuch: über die Login-Shell suchen (PATH aus ~/.zshrc)
@@ -226,7 +229,7 @@ SO ARBEITEST DU BEI JEDEM AUFTRAG, DER DAS BILD BETRIFFT (Objekte/Personen marki
 1. watch_video aufrufen (ganzes Video, ohne start/end) – einmal pro Video reicht, solange es sich nicht ändert. Damit siehst du ALLE Szenen mit 2 Bildern/s.
 2. Gehe ALLE Kontaktbögen durch und finde JEDE Stelle, an der das gesuchte Objekt vorkommt – auch kleine, im Hintergrund, teilweise verdeckt, in der Hand, nur kurz. Behaupte nie, etwas sei nicht im Video, bevor du alle Bögen geprüft hast. Ist das Wort mehrdeutig (z. B. „Flasche“ = jede Flasche, Dose, Becher?), nimm die naheliegendste Deutung und markiere alle Treffer.
 3. Für jede Szene mit Treffer: get_frames mit times alle 0,25–0,5 s im Zeitraum dieser Szene (width 640) und schätze Mitte x,y und Größe w,h präzise. Ein Objekt pro Szene/Auftritt (Track endet, wo das Objekt verschwindet oder ein Schnitt kommt).
-4. Ebene setzen (z. B. highlight; „rot machen/färben“ = highlight color "#ff1e1e", shape "ellipse" oder "box", alpha 0.5; „umranden“ = shape "outline").
+4. Ebene setzen. „X rot/blau/… machen oder färben“ = highlight mit mode "tint", color (z. B. "#1e5bff" für blau), shape "poly" mit dem Umriss des Objekts (bei kleinen, runden Dingen auch "ellipse"). Großflächiges wie Teppich/Boden/Wand IMMER als "poly" entlang der sichtbaren Kanten. Nur „markieren“ = halbtransparente Box/Ellipse; „umranden“ = shape "outline". Lieber sichtbar und ungefähr richtig als gar nicht – wenn der Nutzer etwas färben will, färbe es.
 5. Kontrolle: get_frames rendered:true an 3–4 Zeitpunkten aus verschiedenen Szenen; sitzt etwas daneben, mit update_layer korrigieren.
 Aufträge gelten fürs GANZE Video, außer der Nutzer nennt eine Stelle („hier“, „jetzt“, „ab Sekunde 10“).
 
@@ -326,13 +329,16 @@ function sendTurn(t) {
 function finishTurn(reply, isErr) {
   const A = S.auto, t = A.turn; if (!t) return;
   A.turn = null; clearTimeout(t.kill);
+  if (t.knowsKey && !isErr) A.knows = t.knowsKey;
   const ms = performance.now() - t.t0;
   reply = (reply || t.lastText || '').trim() || (isErr ? 'Fehler.' : 'Fertig.');
-  pushChat({ role: 'ai', agent: 'Claude', text: reply, ms, error: isErr || undefined });
+  if (t.onResult) { const txt = t.onResult(reply, isErr, ms); if (txt) pushChat({ role: 'ai', agent: 'Claude', text: txt, ms, error: isErr || undefined }); }
+  else pushChat({ role: 'ai', agent: 'Claude', text: reply, ms, error: isErr || undefined });
   endJob(isErr ? 'Fehler' : 'Fertig');
   for (const m of t.msgs) updateChat(m.id, { status: 'done' });
   log(`Claude-Antwort in ${(ms / 1000).toFixed(1)} s (erste Reaktion ${t.first ? ((t.first - t.t0) / 1000).toFixed(1) + ' s' : '–'}, ${t.tools} Tools)`);
   A.running = false;
+  S.analyzing = false;
   if (A.restartAfter) { A.restartAfter = false; if (A.proc) { try { A.proc.kill('SIGTERM'); } catch {} } if (!S.inbox.length) setTimeout(warmAuto, 600); }
   deliverInbox();
 }
@@ -341,7 +347,7 @@ function runAuto(msgs) {
   const A = S.auto;
   A.running = true;
   // Nach 3 h Pause neu anfangen: sonst wird der Verlauf immer länger und Claude langsamer
-  if (A.session && A.lastTurn && Date.now() - A.lastTurn > 3 * 3600e3) { A.session = null; if (A.proc) { try { A.proc.kill('SIGTERM'); } catch {} } }
+  if (A.session && A.lastTurn && Date.now() - A.lastTurn > 3 * 3600e3) { A.session = null; A.knows = null; if (A.proc) { try { A.proc.kill('SIGTERM'); } catch {} } }
   A.lastTurn = Date.now();
   for (const m of msgs) updateChat(m.id, { status: 'working', agent: 'Claude' });
   startJob('Claude Code', text.slice(0, 80), true, msgs.map((m) => m.id));
@@ -349,8 +355,56 @@ function runAuto(msgs) {
   broadcast('live', liveInfo());
   const prompt = `${text}\n\n(Vibeedit: ${S.video ? 'Video „' + S.video.name + '“, Länge ' + (S.video.duration || 0).toFixed(1) + ' s. Bearbeite das GANZE Video (0–' + (S.video.duration || 0).toFixed(1) + ' s), außer ich nenne eine Stelle. Nur bei „hier/jetzt/an dieser Stelle“ gilt die Wiedergabeposition ' + (S.playhead != null ? S.playhead.toFixed(2) : '0') + ' s.' : 'noch kein Video geladen.'})`;
   const t = { msgs, prompt, t0: performance.now(), first: 0, tools: 0, lastText: '' };
+  if (S.analysis && S.analysis.key && A.knows !== S.analysis.key && S.video) {
+    t.prompt += `\n\n(Vibeedit-Videoanalyse dieses Videos – nutze sie, um Dinge schnell zu finden; Positionen vor dem Setzen kurz mit get_frames bestätigen):\n${JSON.stringify(S.analysis.data).slice(0, 12000)}`;
+    t.knowsKey = S.analysis.key;
+  }
   t.kill = setTimeout(() => { t.stopped = true; stopAuto(); }, 15 * 60 * 1000);
   A.turn = t;
+  sendTurn(t);
+}
+
+/* ───────── Automatische Video-Analyse beim Laden ───────── */
+const ANALYSIS_DIR = path.join(HOME, 'analysis');
+function videoKey() {
+  try { const st = fs.statSync(S.video.path); return crypto.createHash('sha1').update(`${S.video.path}|${st.size}|${st.mtimeMs}`).digest('hex').slice(0, 16); } catch { return null; }
+}
+function wantAnalysis() {
+  if (!S.video || !S.video.duration) return;
+  const key = videoKey(); if (!key) return;
+  if (S.analysis && S.analysis.key === key) return;
+  try { S.analysis = { key, data: JSON.parse(fs.readFileSync(path.join(ANALYSIS_DIR, key + '.json'), 'utf8')) }; broadcast('live', liveInfo()); return; } catch {}
+  S.analysis = null;
+  if (!S.claude || process.env.VIBEEDIT_NO_ANALYSIS) return;
+  S.analysisPending = key;
+  deliverInbox();
+}
+const ANALYZE_PROMPT = (v) => `[Automatische Video-Analyse – kein Auftrag vom Nutzer] Neues Video geladen: „${v.name}“, ${(v.duration || 0).toFixed(1)} s, ${v.width}×${v.height}.
+Rufe watch_video auf (ganzes Video) und analysiere es gründlich, damit du später jeden Wunsch sofort umsetzen kannst. Ändere NICHTS am Video.
+Antworte danach NUR mit einem JSON-Objekt (kein Text davor oder danach), Format:
+{"summary":"1–2 Sätze, was passiert","palette":["#hex"],"look":"Licht/Stimmung","scenes":[{"start":0,"end":5.5,"desc":"…","elements":[{"name":"Teppich","kind":"fläche|objekt|person|kleidung|text|tier|möbel","color":"blau (#2a4b8d)","where":"Boden, untere Bildhälfte","box":{"x":0.5,"y":0.8,"w":1,"h":0.4},"poly":[[0,0.6],[1,0.6],[1,1],[0,1]],"from":0,"to":5.5}]}]}
+Liste pro Szene wirklich ALLE sichtbaren Elemente – auch Hintergrund, Boden, Teppich, Wände, Fenster, Möbel, Kleidung, Gegenstände in Händen, Flaschen, Texte – jeweils mit Farbe und Position (normalisiert 0..1, x/y = Mitte). poly nur bei Flächen (6–12 Punkte). Zeiten in Sekunden.`;
+function runAnalysis() {
+  const key = S.analysisPending; S.analysisPending = null;
+  if (!key || !S.video || videoKey() !== key) return;
+  const A = S.auto; A.running = true; S.analyzing = true;
+  startJob('Claude Code', 'Video-Analyse', true, []);
+  bumpJob('Claude Code', 'Claude schaut sich dein Video an…');
+  broadcast('live', liveInfo());
+  const t = { msgs: [], prompt: ANALYZE_PROMPT(S.video), t0: performance.now(), first: 0, tools: 0, lastText: '', knowsKey: key };
+  t.onResult = (reply, isErr, ms) => {
+    S.analyzing = false;
+    if (isErr) { log('Video-Analyse fehlgeschlagen: ' + reply.slice(0, 200)); return null; }
+    let data = null;
+    try { data = JSON.parse(reply.slice(reply.indexOf('{'), reply.lastIndexOf('}') + 1)); } catch { data = { summary: reply.slice(0, 2000) }; }
+    try { fs.mkdirSync(ANALYSIS_DIR, { recursive: true }); fs.writeFileSync(path.join(ANALYSIS_DIR, key + '.json'), JSON.stringify(data)); } catch {}
+    S.analysis = { key, data };
+    const names = [...new Set((data.scenes || []).flatMap((sc) => (sc.elements || []).map((e) => e.name)).filter(Boolean))];
+    log(`Video-Analyse in ${(ms / 1000).toFixed(1)} s: ${(data.scenes || []).length} Szenen, ${names.length} Elemente`);
+    return `🎬 Video angesehen und analysiert (${(ms / 1000).toFixed(0)} s). ${data.summary || ''}${(data.scenes || []).length ? `\n${data.scenes.length} Szene(n) · erkannt u. a.: ${names.slice(0, 14).join(', ')}${names.length > 14 ? ' …' : ''}` : ''}\nSag mir einfach, was ich ändern soll.`;
+  };
+  t.kill = setTimeout(() => { t.stopped = true; stopAuto(); }, 6 * 60 * 1000);
+  A.turn = t; A.lastTurn = Date.now();
   sendTurn(t);
 }
 // Vorwärmen: Claude schon starten, bevor die erste Nachricht kommt
@@ -565,8 +619,23 @@ function detectFfmpeg() {
   const cands = [process.env.FFMPEG_PATH, 'ffmpeg', '/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg'].filter(Boolean);
   (function next(i) {
     if (i >= cands.length) return;
-    execFile(cands[i], ['-version'], (err) => { if (err) next(i + 1); else { S.ffmpeg = cands[i]; broadcast('ffmpeg', true); } });
+    execFile(cands[i], ['-version'], (err) => { if (err) next(i + 1); else { S.ffmpeg = cands[i]; broadcast('ffmpeg', true); detectHwEnc(); } });
   })(0);
+}
+// Hardware-Encoder (Mac: VideoToolbox) – viel schneller als libx264, besonders bei 4K
+function detectHwEnc() {
+  if (process.platform !== 'darwin' || process.env.VIBEEDIT_NO_HW) return;
+  execFile(S.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=256x256:d=0.2', '-c:v', 'h264_videotoolbox', '-b:v', '2M', '-f', 'null', '-'], { timeout: 15000 }, (err) => { S.hwenc = err ? null : 'h264_videotoolbox'; });
+}
+// Arbeitsgröße fürs Zeichnen der Effekte: höchstens 1920 px lange Seite (Hochskalieren macht danach ffmpeg)
+function composeSize(W, H) {
+  const k = Math.min(1, 1920 / Math.max(W, H));
+  const w = Math.round(W * k), h = Math.round(H * k);
+  return { w: w - (w % 2), h: h - (h % 2) };
+}
+function encoderArgs(W, H, fps, enhanced) {
+  if (S.hwenc) { const mbps = Math.max(6, Math.round((W * H * fps * (enhanced ? 0.22 : 0.16)) / 1e6)); return ['-c:v', S.hwenc, '-b:v', mbps + 'M', '-maxrate', Math.round(mbps * 1.5) + 'M', '-allow_sw', '1', '-profile:v', 'high']; }
+  return ['-c:v', 'libx264', '-preset', 'superfast', '-crf', enhanced ? '17' : '19', '-threads', '0'];
 }
 function atempo(speed) {
   const parts = []; let s = speed;
@@ -600,13 +669,14 @@ async function startExport(opts, agent) {
   const p = S.project, dur = S.video.duration, ts = p.trim.start || 0, te = Math.min(p.trim.end ?? dur, dur), srcDur = Math.max(0.1, te - ts);
   const outDur = srcDur / p.speed, frames = Math.max(1, Math.round(outDur * fps));
   const useFf = !!S.ffmpeg && opts.mode !== 'record';
+  const outSize = M.outputSize(p, S.video.width, S.video.height), cSize = useFf ? composeSize(outSize.w, outSize.h) : outSize;
   const job = { id: M.uid('x'), status: 'running', progress: 0, started: performance.now(), mode: useFf ? 'ffmpeg' : 'record', frames, fps, agent, out: exportTarget(opts.path, useFf ? 'mp4' : 'webm') };
   S.jobs.set(job.id, job);
   job.act = activity({ agent: agent || 'Du', kind: 'export', title: 'Export läuft', detail: path.basename(job.out), status: 'running', progress: 0 });
   if (useFf) {
     const args = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-',
       '-ss', String(ts), '-t', String(srcDur), '-i', S.video.path, '-map', '0:v', '-map', '1:a?',
-      '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p', '-c:v', 'libx264', '-preset', p.enhance.enabled ? 'medium' : 'veryfast', '-crf', p.enhance.enabled ? '16' : '18',
+      '-vf', `${postChain(p, outSize.w, outSize.h)},format=yuv420p`, ...encoderArgs(outSize.w, outSize.h, fps, p.enhance.enabled),
       '-c:a', 'aac', '-b:a', '192k', ...(p.speed !== 1 ? ['-filter:a', atempo(p.speed)] : []), '-shortest', '-movflags', '+faststart', job.out];
     job.proc = spawn(S.ffmpeg, args, { stdio: ['pipe', 'ignore', 'pipe'] });
     job.err = '';
@@ -614,11 +684,11 @@ async function startExport(opts, agent) {
     job.proc.stdin.on('error', () => {});
     job.proc.on('error', (e) => failJob(job, 'ffmpeg konnte nicht gestartet werden: ' + e.message));
     job.exit = new Promise((r) => job.proc.on('close', (code) => r(code)));
-    startDecoder(job, ts, srcDur, fps / p.speed, p);
+    startDecoder(job, ts, srcDur, fps / p.speed, p, cSize);
   }
   job.done = new Promise((resolve) => { job.finish = resolve; });
-  const size = M.outputSize(p, S.video.width, S.video.height); job.size = size;
-  sendCmd('export', { id: job.id, mode: job.mode, fps, frames, start: ts, speed: p.speed, width: size.w, height: size.h }, 6 * 3600 * 1000)
+  job.size = outSize;
+  sendCmd('export', { id: job.id, mode: job.mode, fps, frames, start: ts, speed: p.speed, width: cSize.w, height: cSize.h }, 6 * 3600 * 1000)
     .then(() => (useFf ? finishFfmpeg(job) : null))
     .catch((e) => failJob(job, e.message));
   return job;
@@ -648,45 +718,85 @@ function jpegEnd(buf) {
   }
   return -1;
 }
-function enhanceChain(p, W, H) {
+// Vor dem Zeichnen (Quellauflösung → Arbeitsgröße): nur Entrauschen + Skalieren
+function preChain(p, W, H) {
   const e = p.enhance || {}, f = [];
   if (e.enabled && e.denoise !== false) { const d = (0.8 + 2 * e.strength).toFixed(2); f.push(`hqdn3d=${d}:${d}:${(d * 2.5).toFixed(2)}:${(d * 2.5).toFixed(2)}`); }
-  f.push(`scale=${W}:${H}:flags=lanczos`);
-  if (e.enabled) f.push(`unsharp=5:5:${(0.35 + 0.9 * e.strength).toFixed(2)}:5:5:0`, `eq=contrast=${(1 + 0.08 * e.strength).toFixed(3)}:saturation=${(1 + 0.15 * e.strength).toFixed(3)}:brightness=${(0.01 * e.strength).toFixed(3)}`);
+  f.push(`scale=${W}:${H}:flags=${W * H > S.video.width * S.video.height ? 'lanczos' : 'bicubic'}`);
   return f.join(',');
 }
-function startDecoder(job, ts, srcDur, rate, p) {
-  const { w: W, h: Hh } = M.outputSize(p, S.video.width, S.video.height);
+// Nach dem Zeichnen: Schärfen + Farbe, dann auf Endgröße hochskalieren
+function postChain(p, W, H) {
+  const e = p.enhance || {}, f = [];
+  if (e.enabled) f.push(`unsharp=5:5:${(0.35 + 0.9 * e.strength).toFixed(2)}:5:5:0`, `eq=contrast=${(1 + 0.08 * e.strength).toFixed(3)}:saturation=${(1 + 0.15 * e.strength).toFixed(3)}:brightness=${(0.01 * e.strength).toFixed(3)}`);
+  f.push(`scale=${W}:${H}:flags=lanczos`);
+  return f.join(',');
+}
+function startDecoder(job, ts, srcDur, rate, p, cSize) {
+  const { w: W, h: Hh } = cSize;
   job.q = []; job.decDone = false; job.srcWaiters = [];
   job.dec = spawn(S.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-ss', String(ts), '-t', String(srcDur), '-i', S.video.path, '-an',
-    '-vf', `fps=${rate},${enhanceChain(p, W, Hh)}`, '-q:v', '2', '-f', 'image2pipe', '-c:v', 'mjpeg', '-'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    '-vf', `fps=${rate},${preChain(p, W, Hh)}`, '-q:v', '3', '-f', 'image2pipe', '-c:v', 'mjpeg', '-'], { stdio: ['ignore', 'pipe', 'ignore'] });
   job.dec.on('error', (e) => failJob(job, 'ffmpeg-Decoder: ' + e.message));
   let acc = Buffer.alloc(0);
   const wake = () => { const w = job.srcWaiters; job.srcWaiters = []; w.forEach((f) => f()); };
+  job.decN = 0; job.ready = new Map(); job.nextOut = 0;
   job.dec.stdout.on('data', (chunk) => {
     acc = acc.length ? Buffer.concat([acc, chunk]) : chunk;
     for (;;) {
       const end = jpegEnd(acc);
       if (end === -2) { acc = Buffer.alloc(0); break; }
       if (end < 0) break;
-      job.q.push(Buffer.from(acc.subarray(0, end))); acc = acc.subarray(end);
+      const i = job.decN++, buf = Buffer.from(acc.subarray(0, end)); acc = acc.subarray(end);
+      // Frames ohne Effekte gehen direkt zum Encoder – der Browser bekommt nur, was er bemalen muss
+      if (job.plan && job.plan[i] === '0') job.ready.set(i, buf); else job.q.push({ i, buf });
     }
-    if (job.q.length > 24) job.dec.stdout.pause();
+    flushOut(job);
+    if (job.q.length > 48 || job.ready.size > 240) job.dec.stdout.pause();
     wake();
   });
-  job.dec.on('close', () => { job.decDone = true; wake(); });
+  job.dec.on('close', () => { job.decDone = true; job.tDec = performance.now() - job.started; wake(); });
 }
-async function nextSourceFrame(job) {
+async function nextSourceFrames(job, n) {
   while (!job.q.length && !job.decDone && job.status === 'running') await new Promise((r) => job.srcWaiters.push(r));
-  const f = job.q.shift();
-  if (job.q.length < 8 && job.dec) job.dec.stdout.resume();
-  return f || null;
+  const out = job.q.splice(0, n);
+  if (job.q.length < 16 && job.ready.size < 120 && job.dec) job.dec.stdout.resume();
+  return out;
+}
+// Fertige Frames in der richtigen Reihenfolge an den Encoder geben
+async function flushOut(job) {
+  if (job.flushing) { job.flushAgain = true; return; }
+  job.flushing = true;
+  try {
+    do {
+      job.flushAgain = false;
+      while (job.ready.has(job.nextOut) && job.status === 'running') {
+        const buf = job.ready.get(job.nextOut); job.ready.delete(job.nextOut); job.nextOut++;
+        if (!job.proc.stdin.write(buf)) await new Promise((r) => job.proc.stdin.once('drain', r));
+      }
+    } while (job.flushAgain);
+  } finally { job.flushing = false; }
+  job.progress = Math.min(1, job.nextOut / job.frames);
+  if (job.nextOut - (job.lastAct || 0) >= 30 || job.nextOut >= job.frames) { job.lastAct = job.nextOut; activity({ id: job.act.id, progress: job.progress, detail: `${job.nextOut}/${job.frames} Frames · ${fmtMs(performance.now() - job.started)}` }); }
+  if (job.dec && job.ready.size < 120 && job.q.length < 16) job.dec.stdout.resume();
+  const w = job.flushWaiters || []; job.flushWaiters = []; w.forEach((f) => f());
 }
 
 async function finishFfmpeg(job) {
+  job.tBrowser = performance.now() - job.started;
+  // Restliche durchgereichte Frames schreiben, bevor der Encoder schließt
+  let last = job.nextOut, since = performance.now();
+  while (job.status === 'running') {
+    await flushOut(job);
+    if (job.decDone && !job.ready.size && !job.flushing) break;
+    if (job.nextOut !== last) { last = job.nextOut; since = performance.now(); }
+    else if (job.decDone && job.ready.size && performance.now() - since > 2000) job.nextOut = Math.min(...job.ready.keys()); // Lücke überspringen statt hängen
+    await sleep(25);
+  }
   job.proc.stdin.end();
   const code = await job.exit;
   if (code !== 0) return failJob(job, 'ffmpeg-Fehler: ' + job.err.slice(-300));
+  if (process.env.VIBEEDIT_DEBUG) log(`Export: Decoder ${Math.round(job.tDec)} ms, Browser ${Math.round(job.tBrowser)} ms, gesamt ${Math.round(performance.now() - job.started)} ms`);
   doneJob(job);
 }
 function doneJob(job) {
@@ -723,6 +833,7 @@ function agentEntry(name) {
 /* ───────────────────────── Tools ───────────────────────── */
 const TOOLS = [
   { name: 'watch_video', description: 'Schaut das GANZE Video in Sekunden an: Kontaktbögen mit sehr vielen Frames (Standard 2 pro Sekunde, jedes Bild mit Zeitstempel oben links und feinem 4×4-Raster für Positionen) plus automatische Szenenliste. IMMER zuerst nutzen, bevor du Objekte suchst, markierst oder sagst, was im Video passiert. Optional start/end für einen Abschnitt, fps für mehr/weniger Dichte (max. 6).', inputSchema: { type: 'object', properties: { start: { type: 'number' }, end: { type: 'number' }, fps: { type: 'number', description: 'Bilder pro Sekunde (Standard: 2 bei kurzen Videos, automatisch weniger bei langen)' } } } },
+  { name: 'video_analysis', description: 'Gibt die gespeicherte Analyse des aktuellen Videos zurück (Szenen, alle Elemente mit Farbe und Position), falls vorhanden.', inputSchema: { type: 'object', properties: {} } },
   { name: 'vibeedit_status', description: 'Zeigt den Zustand des Editors: geladenes Video (Name, Länge, Auflösung), Ebenen, ob die Vorschau offen ist. Immer zuerst aufrufen.', inputSchema: { type: 'object', properties: {} } },
   { name: 'open_video', description: 'Lädt eine Videodatei vom Mac in den Editor (ersetzt das aktuelle Projekt). Öffnet bei Bedarf die Vorschau im Browser.', inputSchema: { type: 'object', properties: { path: { type: 'string', description: 'Absoluter Pfad oder ~/…' } }, required: ['path'] } },
   { name: 'get_frames', description: 'Liefert Standbilder des Videos als Bilder mit Zeitstempel, damit du siehst, was passiert (Positionen für Tracking schätzen). rendered:true zeigt das Ergebnis MIT allen Bearbeitungen (zur Kontrolle).', inputSchema: { type: 'object', properties: { count: { type: 'number', description: 'Anzahl Frames (1–30, Standard 8), gleichmäßig verteilt' }, start: { type: 'number' }, end: { type: 'number' }, times: { type: 'array', items: { type: 'number' }, description: 'Genaue Zeitpunkte statt count' }, rendered: { type: 'boolean' }, width: { type: 'number', description: 'Bildbreite in px (Standard 640)' } } } },
@@ -801,6 +912,10 @@ async function callTool(name, args = {}, agentName) {
         await needVideo();
         const v = S.video;
         return { content: [text(`✅ ${v.name} geladen · ${v.duration.toFixed(2)} s · ${v.width}×${v.height}\n⚡ geladen in ${fmtMs(performance.now() - t0)}. Als Nächstes get_frames, um das Video anzusehen.`)] };
+      }
+      case 'video_analysis': {
+        if (!S.analysis) return { content: [text('Für dieses Video gibt es noch keine Analyse. Nutze watch_video.')] };
+        return { content: [text(JSON.stringify(S.analysis.data))] };
       }
       case 'watch_video': {
         await needVideo();
@@ -1064,8 +1179,9 @@ function createServer(TOKEN) {
           case '/api/ui/chat/clear': { S.chat = []; S.inbox = []; broadcast('chat-reset', {}); broadcast('live', liveInfo()); return json(res, 200, {}); }
           case '/api/ui/autocaptions': { const b = await readJson(req); return json(res, 200, await callTool('auto_captions', b, 'Du')); }
           case '/api/ui/aimode': { const b = await readJson(req); setAiMode(b.mode); return json(res, 200, { mode: aiMode() }); }
+          case '/api/ui/closevideo': { S.video = null; S.project = M.defaultProject(); S.undo = []; S.redo = []; S.rev++; S.analysis = null; save(); broadcast('state', fullState()); activity({ agent: 'Du', kind: 'open', title: 'Video entfernt', status: 'done' }); return json(res, 200, {}); }
           case '/api/ui/stop': { stopAuto(); return json(res, 200, {}); }
-          case '/api/ui/newchat': { stopAuto(); S.auto.session = null; setTimeout(warmAuto, 800); S.chat = []; S.inbox = []; broadcast('chat-reset', {}); broadcast('live', liveInfo()); return json(res, 200, {}); }
+          case '/api/ui/newchat': { stopAuto(); S.auto.session = null; S.auto.knows = null; setTimeout(warmAuto, 800); S.chat = []; S.inbox = []; broadcast('chat-reset', {}); broadcast('live', liveInfo()); return json(res, 200, {}); }
           case '/api/admin/agent-reload': { S.auto.noToken = false; stopAuto(); setTimeout(warmAuto, 800); return json(res, 200, { ok: true }); }
           case '/api/admin/shutdown': { json(res, 200, { ok: true }); setTimeout(() => process.exit(0), 100); return; }
           case '/api/ui/playhead': { const b = await readJson(req); S.playhead = +b.t; return json(res, 200, {}); }
@@ -1092,7 +1208,7 @@ function createServer(TOKEN) {
               Object.assign(S.video, { duration: b.duration, width: b.width, height: b.height });
               const c = S.clients.get(b.cid); if (c) c.hasVideo = b.rev;
               if (b.fresh) { S.project = M.normalize(S.project, b.duration); }
-              save(); broadcast('video-meta', publicVideo());
+              save(); broadcast('video-meta', publicVideo()); setTimeout(wantAnalysis, 300);
               const ws = S.videoWaiters; S.videoWaiters = []; ws.forEach((f) => f());
             }
             return json(res, 200, { ok: true });
@@ -1107,23 +1223,31 @@ function createServer(TOKEN) {
             const job = await startExport(b, 'Du').catch((e) => ({ error: e.message }));
             return json(res, job.error ? 400 : 200, job.error ? job : { id: job.id, out: job.out });
           }
-          case '/api/ui/export/frame': {
+          case '/api/ui/export/plan': {
             const job = S.jobs.get(u.searchParams.get('id'));
-            const buf = await readBody(req);
+            if (!job || job.status !== 'running') return json(res, 410, { error: 'Export nicht aktiv' });
+            job.plan = String(await readBody(req));
+            // Schon dekodierte Frames ohne Effekte direkt durchreichen
+            job.q = job.q.filter((f) => { if (job.plan[f.i] === '0') { job.ready.set(f.i, f.buf); return false; } return true; });
+            flushOut(job);
+            return json(res, 200, { ok: true, render: (job.plan.match(/1/g) || []).length });
+          }
+          case '/api/ui/export/frames': {
+            const job = S.jobs.get(u.searchParams.get('id'));
+            const buf = await readBody(req, 2e9);
             if (!job || job.status !== 'running' || !job.proc) return json(res, 410, { error: 'Export nicht aktiv' });
-            const ok = job.proc.stdin.write(buf);
-            if (!ok) await new Promise((r) => job.proc.stdin.once('drain', r));
-            const i = +u.searchParams.get('i') || 0;
-            job.progress = (i + 1) / job.frames;
-            if (i % 10 === 0 || i + 1 === job.frames) activity({ id: job.act.id, progress: job.progress, detail: `${i + 1}/${job.frames} Frames · ${fmtMs(performance.now() - job.started)}` });
+            for (let o = 0; o + 8 <= buf.length;) { const i = buf.readUInt32LE(o), n = buf.readUInt32LE(o + 4); job.ready.set(i, buf.subarray(o + 8, o + 8 + n)); o += 8 + n; }
+            await flushOut(job);
             return json(res, 200, { ok: true });
           }
           case '/api/ui/export/src': {
             const job = S.jobs.get(u.searchParams.get('id'));
             if (!job || job.status !== 'running' || !job.dec) return json(res, 410, { error: 'Export nicht aktiv' });
-            const f = await nextSourceFrame(job);
-            if (!f) { res.writeHead(204); return res.end(); }
-            res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': f.length, 'cache-control': 'no-store' }); return res.end(f);
+            const fr = await nextSourceFrames(job, M.clamp(+u.searchParams.get('n') || 1, 1, 32));
+            if (!fr.length) { res.writeHead(204); return res.end(); }
+            const parts = []; for (const f of fr) { const h = Buffer.alloc(8); h.writeUInt32LE(f.i, 0); h.writeUInt32LE(f.buf.length, 4); parts.push(h, f.buf); }
+            const body = Buffer.concat(parts);
+            res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': body.length, 'cache-control': 'no-store' }); return res.end(body);
           }
           case '/api/ui/filmstrip': {
             if (!S.ffmpeg || !S.video || !S.video.duration) return json(res, 404, {});

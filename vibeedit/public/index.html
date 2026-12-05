@@ -98,9 +98,10 @@
   <!-- Unten: Timeline -->
   <section class="timeline" id="timeline">
     <div class="tl-ruler" id="ruler"></div>
-    <div class="tl-film" id="film"><canvas id="filmCanvas"></canvas><div class="trim-shade l" id="shadeL"></div><div class="trim-shade r" id="shadeR"></div><div class="trim-h l" id="trimL" title="Anfang zuschneiden"></div><div class="trim-h r" id="trimR" title="Ende zuschneiden"></div></div>
+    <div class="tl-film" id="film" title="Klicken = Video auswählen"><canvas id="filmCanvas"></canvas><div class="trim-shade l" id="shadeL"></div><div class="trim-shade r" id="shadeR"></div><div class="trim-h l" id="trimL" title="Anfang zuschneiden"></div><div class="trim-h r" id="trimR" title="Ende zuschneiden"></div></div>
     <div class="tl-tracks" id="tracks"></div>
-    <div class="playhead" id="playhead"><i></i></div>
+    <div class="playhead" id="playhead" title="Ziehen, um die Stelle zu wählen"><i></i></div>
+    <div class="tl-bar" id="tlbar" hidden><span id="tlSelName"></span><button id="tlDel" title="Löschen (⌫)">🗑 Löschen</button></div>
   </section>
 </main>
 
