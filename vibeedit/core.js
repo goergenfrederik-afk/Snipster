@@ -208,7 +208,7 @@ const AGENT_DIR = path.join(HOME, 'agent');
 function detectClaude() {
   const h = os.homedir();
   const cands = [process.env.CLAUDE_PATH, path.join(h, '.local/bin/claude'), path.join(h, '.claude/local/claude'), '/opt/homebrew/bin/claude', '/usr/local/bin/claude', path.join(h, '.npm-global/bin/claude'), path.join(h, '.bun/bin/claude'), path.join(h, 'Library/pnpm/claude'), 'claude'].filter(Boolean);
-  const done = (p) => { S.claude = p; broadcast('live', liveInfo()); };
+  const done = (p) => { S.claude = p; broadcast('live', liveInfo()); setTimeout(warmAuto, 500); };
   (function next(i) {
     if (i >= cands.length) {
       // Letzter Versuch: über die Login-Shell suchen (PATH aus ~/.zshrc)
@@ -218,63 +218,94 @@ function detectClaude() {
     execFile(cands[i], ['--version'], { timeout: 8000 }, (err, so) => { if (!err && /claude/i.test(String(so))) done(cands[i]); else next(i + 1); });
   })(0);
 }
-const AUTO_SYS = `Du bist die KI im Video-Editor Vibeedit. Der Nutzer schreibt oder spricht im Vibeedit-Fenster; seine Nachricht ist der Prompt. Bearbeite das Video ausschließlich mit den Vibeedit-Tools (mcp__vibeedit__*). Nutze NICHT wait_for_user_request und NICHT reply_to_user – deine letzte Textantwort erscheint automatisch im Chat. Bei längeren Aufträgen report_progress (Prozent). Antworte am Ende kurz auf Deutsch (1–2 Sätze) mit Zeitangabe aus den Tool-Antworten, z. B. „Fertig – Vorschau in 0,03 s aktualisiert.“ Stelle keine Rückfragen, wenn eine sinnvolle Annahme möglich ist.`;
-function runAuto(msgs, retry) {
-  const text = msgs.map((m) => m.text).join('\n');
-  S.auto.running = true;
-  for (const m of msgs) updateChat(m.id, { status: 'working', agent: 'Claude' });
-  if (!retry) startJob('Claude Code', text.slice(0, 80), true, msgs.map((m) => m.id));
-  bumpJob('Claude Code', 'Claude startet…');
-  broadcast('live', liveInfo());
+const AUTO_SYS = `Du bist die KI im Video-Editor Vibeedit. Der Nutzer schreibt oder spricht im Vibeedit-Fenster; jede Nachricht kommt von dort. Begrüßungen, Smalltalk und Fragen beantwortest du sofort und kurz, OHNE Tools. Für Änderungen am Video nutzt du ausschließlich die Vibeedit-Tools (mcp__vibeedit__*) – möglichst wenige, gezielte Aufrufe; get_frames nur, wenn du das Bild wirklich sehen musst. Nutze NICHT wait_for_user_request und NICHT reply_to_user – deine Textantwort erscheint automatisch im Chat. Bei längeren Aufträgen report_progress (Prozent). Antworte immer kurz auf Deutsch (1–2 Sätze); nach Änderungen mit Zeitangabe aus den Tool-Antworten, z. B. „Fertig – Vorschau in 0,03 s aktualisiert.“ Stelle keine Rückfragen, wenn eine sinnvolle Annahme möglich ist.\n\n` + INSTRUCTIONS;
+const log = (m) => console.log('[vibeedit] ' + m);
+const AUTO_MODEL = process.env.VIBEEDIT_MODEL || 'sonnet';
+// Claude Code läuft dauerhaft im Hintergrund (ein Prozess, Nachrichten per stdin) → kein Kaltstart pro Nachricht.
+function agentProc() {
+  const A = S.auto;
+  if (A.proc && !A.proc.killed && A.proc.exitCode == null) return A.proc;
+  if (!S.claude) return null;
   fs.mkdirSync(AGENT_DIR, { recursive: true });
   const cfg = path.join(AGENT_DIR, 'mcp.json');
   fs.writeFileSync(cfg, JSON.stringify({ mcpServers: { vibeedit: { command: process.execPath, args: [path.join(__dirname, 'mcp.js')], env: { VIBEEDIT_PORT: String(PORT), VIBEEDIT_HOME: HOME } } } }));
-  const prompt = `${text}\n\n(Vibeedit: Video ${S.video ? '„' + S.video.name + '“, ' + (S.video.duration || 0).toFixed(1) + ' s' : 'noch keins geladen'}; Wiedergabe gerade bei ${S.playhead != null ? S.playhead.toFixed(2) : '0'} s)`;
   const tools = TOOLS.map((t) => 'mcp__vibeedit__' + t.name).filter((n) => !/wait_for_user_request|reply_to_user/.test(n));
-  const args = ['-p', prompt, '--output-format', 'stream-json', '--verbose', '--strict-mcp-config', '--mcp-config', cfg, '--append-system-prompt', AUTO_SYS, ...(S.auto.session ? ['--resume', S.auto.session] : []), '--allowedTools', ...tools];
-  const t0 = performance.now();
+  const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
+    '--model', AUTO_MODEL, '--effort', process.env.VIBEEDIT_EFFORT || 'low',
+    '--system-prompt', AUTO_SYS, '--tools', '', '--setting-sources', '', '--disable-slash-commands',
+    '--strict-mcp-config', '--mcp-config', cfg, ...(A.session ? ['--resume', A.session] : []), '--allowedTools', ...tools];
   const env = { ...process.env, PATH: [path.dirname(process.execPath), path.dirname(S.claude), '/opt/homebrew/bin', '/usr/local/bin', process.env.PATH || '/usr/bin:/bin'].join(':') };
-  const proc = spawn(S.claude, args, { cwd: AGENT_DIR, env, stdio: ['ignore', 'pipe', 'pipe'] });
-  S.auto.proc = proc;
-  let out = '', err = '', result = null, isErr = false, lastText = '';
-  const kill = setTimeout(() => { try { proc.kill('SIGTERM'); } catch {} }, 15 * 60 * 1000);
+  const proc = spawn(S.claude, args, { cwd: AGENT_DIR, env, stdio: ['pipe', 'pipe', 'pipe'] });
+  A.proc = proc; A.err = ''; A.resumed = !!A.session;
+  let out = '';
   proc.stdout.on('data', (d) => {
     out += d; let i;
     while ((i = out.indexOf('\n')) >= 0) {
       const line = out.slice(0, i); out = out.slice(i + 1);
       let ev; try { ev = JSON.parse(line); } catch { continue; }
-      if (ev.session_id) S.auto.session = ev.session_id;
+      if (ev.session_id) A.session = ev.session_id;
+      const t = A.turn; if (!t || t.proc !== proc) continue;
       if (ev.type === 'assistant' && ev.message && Array.isArray(ev.message.content)) {
+        if (!t.first) { t.first = performance.now(); }
         for (const c of ev.message.content) {
-          if (c.type === 'text' && c.text.trim()) { lastText = c.text.trim(); bumpJob('Claude Code', lastText.split('\n')[0].slice(0, 90)); }
-          if (c.type === 'tool_use') bumpJob('Claude Code', TOOL_VERB[String(c.name).replace('mcp__vibeedit__', '')] || 'Arbeitet…');
+          if (c.type === 'text' && c.text.trim()) { t.lastText = c.text.trim(); bumpJob('Claude Code', t.lastText.split('\n')[0].slice(0, 90)); }
+          if (c.type === 'tool_use') { t.tools++; bumpJob('Claude Code', TOOL_VERB[String(c.name).replace('mcp__vibeedit__', '')] || 'Arbeitet…'); }
         }
       }
-      if (ev.type === 'result') { result = ev.result != null ? String(ev.result) : lastText; isErr = !!ev.is_error; }
+      if (ev.type === 'result') finishTurn(ev.result != null ? String(ev.result) : t.lastText, !!ev.is_error);
     }
   });
-  proc.stderr.on('data', (d) => { err += d; if (err.length > 20000) err = err.slice(-10000); });
-  const finish = (code) => {
-    clearTimeout(kill); S.auto.proc = null;
+  proc.stderr.on('data', (d) => { A.err += d; if (A.err.length > 20000) A.err = A.err.slice(-10000); });
+  proc.stdin.on('error', () => {});
+  const gone = () => {
+    if (A.proc === proc) A.proc = null;
+    const t = A.turn; if (!t || t.proc !== proc) return;
+    const e = (A.err || '').trim();
     // Alte Sitzung nicht mehr vorhanden → einmal frisch starten
-    if (!retry && S.auto.session && result == null && /session|conversation/i.test(err) && /not found|no conversation|invalid/i.test(err)) { S.auto.session = null; return runAuto(msgs, true); }
-    const ms = performance.now() - t0;
-    let reply = result || lastText;
-    if (!reply || (code !== 0 && result == null)) {
-      const e = (err || '').trim().split('\n').slice(-3).join(' ').slice(0, 300);
-      reply = /login|log in|auth|credential|401/i.test(e) ? 'Claude Code ist nicht angemeldet. Öffne einmal das Terminal, tippe  claude  und melde dich an – danach klappt es hier automatisch.' : `Claude konnte die Anfrage nicht bearbeiten${e ? ': ' + e : '.'}`;
-      isErr = true;
-    }
-    pushChat({ role: 'ai', agent: 'Claude', text: reply, ms, error: isErr || undefined });
-    endJob(isErr ? 'Fehler' : 'Fertig');
-    for (const m of msgs) updateChat(m.id, { status: 'done' });
-    S.auto.running = false;
-    deliverInbox();
+    if (A.resumed && !t.retried && !t.first && /session|conversation/i.test(e) && /not found|no conversation|invalid/i.test(e)) { A.session = null; t.retried = true; return sendTurn(t); }
+    if (t.stopped) return finishTurn('Abgebrochen.', false);
+    const tail = e.split('\n').slice(-3).join(' ').slice(0, 300);
+    finishTurn(/login|log in|auth|credential|401/i.test(tail) ? 'Claude Code ist nicht angemeldet. Öffne einmal das Terminal, tippe  claude  und melde dich an – danach klappt es hier automatisch.' : `Claude konnte die Anfrage nicht bearbeiten${tail ? ': ' + tail : '.'}`, true);
   };
-  proc.on('error', (e) => { err += e.message; finish(1); });
-  proc.on('close', finish);
+  proc.on('error', (e) => { A.err += e.message; gone(); });
+  proc.on('close', gone);
+  return proc;
 }
-function stopAuto() { if (S.auto.proc) { try { S.auto.proc.kill('SIGTERM'); } catch {} } }
+function sendTurn(t) {
+  const proc = agentProc();
+  if (!proc) return finishTurn('Claude Code wurde nicht gefunden.', true);
+  t.proc = proc;
+  proc.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: t.prompt }] } }) + '\n');
+}
+function finishTurn(reply, isErr) {
+  const A = S.auto, t = A.turn; if (!t) return;
+  A.turn = null; clearTimeout(t.kill);
+  const ms = performance.now() - t.t0;
+  reply = (reply || t.lastText || '').trim() || (isErr ? 'Fehler.' : 'Fertig.');
+  pushChat({ role: 'ai', agent: 'Claude', text: reply, ms, error: isErr || undefined });
+  endJob(isErr ? 'Fehler' : 'Fertig');
+  for (const m of t.msgs) updateChat(m.id, { status: 'done' });
+  log(`Claude-Antwort in ${(ms / 1000).toFixed(1)} s (erste Reaktion ${t.first ? ((t.first - t.t0) / 1000).toFixed(1) + ' s' : '–'}, ${t.tools} Tools)`);
+  A.running = false;
+  deliverInbox();
+}
+function runAuto(msgs) {
+  const text = msgs.map((m) => m.text).join('\n');
+  const A = S.auto;
+  A.running = true;
+  for (const m of msgs) updateChat(m.id, { status: 'working', agent: 'Claude' });
+  startJob('Claude Code', text.slice(0, 80), true, msgs.map((m) => m.id));
+  bumpJob('Claude Code', A.proc ? 'Claude denkt…' : 'Claude startet…');
+  broadcast('live', liveInfo());
+  const prompt = `${text}\n\n(Vibeedit: Video ${S.video ? '„' + S.video.name + '“, ' + (S.video.duration || 0).toFixed(1) + ' s' : 'noch keins geladen'}; Wiedergabe gerade bei ${S.playhead != null ? S.playhead.toFixed(2) : '0'} s)`;
+  const t = { msgs, prompt, t0: performance.now(), first: 0, tools: 0, lastText: '' };
+  t.kill = setTimeout(() => { t.stopped = true; stopAuto(); }, 15 * 60 * 1000);
+  A.turn = t;
+  sendTurn(t);
+}
+// Vorwärmen: Claude schon starten, bevor die erste Nachricht kommt
+function warmAuto() { if (S.claude && !S.auto.proc && !S.listeners.length) { try { agentProc(); } catch {} } }
+function stopAuto() { const A = S.auto; if (A.turn) A.turn.stopped = true; if (A.proc) { try { A.proc.kill('SIGTERM'); } catch {} } }
 function userMessage(text) {
   const m = pushChat({ role: 'user', text: String(text).slice(0, 4000), status: 'queued' });
   S.inbox.push(m);
@@ -879,7 +910,7 @@ function createServer(TOKEN) {
       if (p === '/events') {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
         const id = u.searchParams.get('cid') || M.uid('b'), client = { id, res, hasVideo: false };
-        S.clients.set(id, client);
+        S.clients.set(id, client); warmAuto();
         res.write(`retry: 1000\nevent: state\ndata: ${JSON.stringify(fullState())}\n\n`);
         const ka = setInterval(() => res.write(': ka\n\n'), 15000);
         req.on('close', () => { clearInterval(ka); if (S.clients.get(id) === client) S.clients.delete(id); });
@@ -904,7 +935,7 @@ function createServer(TOKEN) {
           case '/api/ui/chat/clear': { S.chat = []; S.inbox = []; broadcast('chat-reset', {}); broadcast('live', liveInfo()); return json(res, 200, {}); }
           case '/api/ui/autocaptions': { const b = await readJson(req); return json(res, 200, await callTool('auto_captions', b, 'Du')); }
           case '/api/ui/stop': { stopAuto(); return json(res, 200, {}); }
-          case '/api/ui/newchat': { stopAuto(); S.auto.session = null; S.chat = []; S.inbox = []; broadcast('chat-reset', {}); broadcast('live', liveInfo()); return json(res, 200, {}); }
+          case '/api/ui/newchat': { stopAuto(); S.auto.session = null; setTimeout(warmAuto, 800); S.chat = []; S.inbox = []; broadcast('chat-reset', {}); broadcast('live', liveInfo()); return json(res, 200, {}); }
           case '/api/admin/shutdown': { json(res, 200, { ok: true }); setTimeout(() => process.exit(0), 100); return; }
           case '/api/ui/playhead': { const b = await readJson(req); S.playhead = +b.t; return json(res, 200, {}); }
           case '/api/agent/hello': { const b = await readJson(req); const a = agentEntry(b.agent); if (b.bye) a.lastSeen = 0; broadcast('agents', agentList()); broadcast('live', liveInfo()); return json(res, 200, { ok: true }); }
@@ -1029,6 +1060,8 @@ function createServer(TOKEN) {
 function start() {
   const TOKEN = getToken();
   load(); detectFfmpeg(); detectWhisper(); detectClaude();
+  process.on('exit', () => { try { S.auto.proc && S.auto.proc.kill('SIGTERM'); } catch {} });
+  for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => process.exit(0));
   const server = createServer(TOKEN);
   return new Promise((resolve, reject) => {
     server.once('error', reject);
