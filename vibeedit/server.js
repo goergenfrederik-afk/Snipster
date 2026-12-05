@@ -10,9 +10,12 @@ core.start().then(() => {
   if (!background && !process.argv.includes('--no-open')) core.openBrowser();
 }).catch((e) => {
   if (e.code === 'EADDRINUSE') {
-    console.log(`Vibeedit läuft bereits: ${core.URL_BASE}`);
-    if (!background) core.openBrowser();
-    process.exit(0);
+    // Läuft dort wirklich Vibeedit – oder ein anderes Programm?
+    return core.ping().then((isVibeedit) => {
+      if (isVibeedit) { console.log(`Vibeedit läuft bereits: ${core.URL_BASE}`); if (!background) core.openBrowser(); process.exit(0); }
+      console.error(`\n  ❌ Port ${core.PORT} ist von einem anderen Programm belegt.\n  Starte Vibeedit auf einem anderen Port:  VIBEEDIT_PORT=7338 npm start\n`);
+      process.exit(1);
+    });
   }
   console.error(e); process.exit(1);
 });

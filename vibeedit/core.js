@@ -9,7 +9,7 @@ const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
 const M = require('./public/model.js');
 
-const PORT = +process.env.VIBEEDIT_PORT || 4173;
+const PORT = +process.env.VIBEEDIT_PORT || 7337;
 const HOST = '127.0.0.1';
 const URL_BASE = `http://localhost:${PORT}`;
 const HOME = process.env.VIBEEDIT_HOME || path.join(os.homedir(), '.vibeedit');
@@ -692,7 +692,7 @@ async function ensureServer() {
   const child = spawn(process.execPath, [path.join(__dirname, 'server.js'), '--background'], { detached: true, stdio: 'ignore', env: process.env });
   child.unref();
   for (let i = 0; i < 40; i++) { await sleep(150); if (await ping()) return true; }
-  throw new Error(`Vibeedit-Server konnte nicht gestartet werden (Port ${PORT} belegt?).`);
+  throw new Error(`Vibeedit konnte nicht starten: Port ${PORT} ist von einem anderen Programm belegt. Setze in der MCP-Konfiguration env VIBEEDIT_PORT auf einen freien Port (z. B. 7338).`);
 }
 
-module.exports = { start, ensureServer, request, TOOLS, INSTRUCTIONS, URL_BASE, PORT, VERSION, openBrowser, EXPORT_DIR };
+module.exports = { start, ensureServer, ping, request, TOOLS, INSTRUCTIONS, URL_BASE, PORT, VERSION, openBrowser, EXPORT_DIR };

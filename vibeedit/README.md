@@ -32,7 +32,7 @@ Du brauchst **keinen API-Key**. Vibeedit verbindet sich als MCP-Server mit der *
    ```bash
    cd vibeedit
    npm run setup     # trägt Vibeedit in Claude Desktop, Claude Code und Codex ein
-   npm start         # öffnet den Editor im Browser (http://localhost:4173)
+   npm start         # öffnet den Editor im Browser (http://localhost:7337)
    ```
 4. **Claude Desktop / Codex einmal neu starten** (⌘Q, dann wieder öffnen).
 
@@ -81,7 +81,7 @@ Weitere Ideen findest du im Editor unter **„Ideen“**. Ein Klick kopiert den 
 ## Wie es funktioniert
 
 ```
-Claude / Codex  ──MCP (stdio)──▶  mcp.js  ──HTTP──▶  Vibeedit-Server (localhost:4173)  ──Live──▶  Vorschau im Browser
+Claude / Codex  ──MCP (stdio)──▶  mcp.js  ──HTTP──▶  Vibeedit-Server (localhost:7337)  ──Live──▶  Vorschau im Browser
 ```
 
 - `mcp.js` ist der MCP-Server, den Claude und Codex starten. Er startet den Editor-Server bei Bedarf im Hintergrund.
@@ -102,4 +102,4 @@ Claude / Codex  ──MCP (stdio)──▶  mcp.js  ──HTTP──▶  Vibeedi
 - **„KI nicht verbunden“:** Claude/Codex nach `npm run setup` komplett neu starten.
 - **Video spielt nicht:** Der Browser kennt das Format nicht. Als MP4 (H.264) exportieren, z. B. mit QuickTime.
 - **Export nur als WebM:** `brew install ffmpeg`, dann den Editor neu starten.
-- **Port belegt:** `VIBEEDIT_PORT=4180 npm start`. Den gleichen Wert dann auch in der MCP-Konfiguration als `env` setzen.
+- **Port belegt:** `VIBEEDIT_PORT=7338 npm start`. Den gleichen Wert dann auch in der MCP-Konfiguration als `env` setzen.
