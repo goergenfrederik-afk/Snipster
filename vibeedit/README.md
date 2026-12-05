@@ -65,6 +65,9 @@ Die genauen Befehle mit deinen Pfaden stehen im Editor unter **„KI verbinden�
 2. Rechts im **💬 Chat** tippen oder auf 🎙️ drücken und sprechen.
 3. Vibeedit startet Claude Code automatisch im Hintergrund, mit deinem Claude-Abo und ohne API-Schlüssel. Du musst Claude nicht extra öffnen. Der Kreis auf dem Video zeigt den Fortschritt, die Antwort steht im Chat mit Zeitangabe.
 4. „Stopp“ bricht ab, „Neuer Chat“ fängt ein frisches Gespräch an.
+5. **🧠 Schlau / ⚡ Schnell** oben im Chat: *Schlau* nutzt das stärkste Claude-Modell und denkt gründlich nach. Das ist am besten zum Erkennen und Markieren von Dingen im Video. *Schnell* reicht für Text, Looks und Export.
+
+Claude sieht sich bei jedem Auftrag das **ganze Video** an (Werkzeug `watch_video`). Dafür bekommt er in etwa 1 Sekunde Kontaktbögen mit 2 Bildern pro Sekunde, jedes mit Zeitstempel, dazu eine Liste der Szenen. Danach schaut er sich die passenden Stellen genauer an und prüft am Ende sein Ergebnis.
 
 Voraussetzung: Claude Code ist installiert (`npm i -g @anthropic-ai/claude-code`). Einmalig `npm run login` im Vibeedit-Ordner ausführen. Das erzeugt mit `claude setup-token` eine Anmeldung, die ein Jahr gilt und nur auf deinem Mac in `~/.vibeedit/claude-token` liegt. `npm run setup` fragt das beim ersten Mal automatisch ab.
 

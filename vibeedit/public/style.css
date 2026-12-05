@@ -299,3 +299,8 @@ select { appearance: none; -webkit-appearance: none; background-image: linear-gr
 
 ::-webkit-scrollbar { width: 9px; height: 9px; } ::-webkit-scrollbar-thumb { background: #2a2a36; border-radius: 9px; border: 2px solid var(--p1); } ::-webkit-scrollbar-track { background: transparent; }
 @media (max-width: 1100px) { .app { grid-template-columns: 230px minmax(0, 1fr) 290px; } .speedchip { display: none; } }
+
+/* KI-Modus Schlau/Schnell */
+.livebar .aimode { display: flex; gap: 4px; margin-top: 8px; background: var(--p2); border: 1px solid var(--line2); border-radius: 9px; padding: 3px; }
+.livebar .aimode button { flex: 1; border: 0; background: transparent; color: var(--dim); font-size: 12px; padding: 5px 6px; border-radius: 6px; cursor: pointer; }
+.livebar .aimode button.on { background: var(--p3); color: var(--txt, #fff); box-shadow: 0 1px 0 #ffffff10 inset; }

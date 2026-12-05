@@ -878,7 +878,10 @@ function renderLive() {
   b.innerHTML = '';
   if (!who && lv.auto) {
     b.append(el('div', { class: 'st' }, el('span', { class: 'dot' }), el('span', {}, el('b', {}, 'Claude'), lv.autoBusy ? ' arbeitet an deiner Anfrage…' : ' ist bereit – schreib oder sprich einfach.'),
-      lv.autoBusy ? el('a', { style: 'margin-left:auto', onclick: () => api('/api/ui/stop') }, 'Stopp') : el('a', { style: 'margin-left:auto', title: 'Claude vergisst den bisherigen Verlauf', onclick: () => api('/api/ui/newchat') }, 'Neuer Chat')));
+      lv.autoBusy ? el('a', { style: 'margin-left:auto', onclick: () => api('/api/ui/stop') }, 'Stopp') : el('a', { style: 'margin-left:auto', title: 'Claude vergisst den bisherigen Verlauf', onclick: () => api('/api/ui/newchat') }, 'Neuer Chat')),
+      el('div', { class: 'aimode' },
+        ...[['smart', '🧠 Schlau', 'Stärkstes Modell, denkt gründlich nach – am besten fürs Erkennen und Markieren'], ['fast', '⚡ Schnell', 'Flinkeres Modell – gut für einfache Sachen wie Text, Look, Export']].map(([m, label, tip]) =>
+          el('button', { class: (lv.aiMode || 'smart') === m ? 'on' : '', title: tip, onclick: () => api('/api/ui/aimode', { mode: m }).then(() => toast(m === 'smart' ? '🧠 Schlau-Modus: stärkstes Modell, gründlicher' : '⚡ Schnell-Modus: flinker, für einfache Aufgaben')) }, label))));
   } else if (who) {
     const busy = st.job && st.job.status === 'running' && st.job.fromChat;
     b.append(el('div', { class: 'st' }, el('span', { class: 'dot' }), el('span', {}, el('b', {}, who), busy ? ' arbeitet an deiner Anfrage…' : lv.listening.length ? ' hört zu – schreib oder sprich einfach.' : ' ist im Live-Modus.')));

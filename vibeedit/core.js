@@ -62,7 +62,7 @@ GANZES VIDEO: Aufträge gelten IMMER für das ganze Video (0 s bis Ende), nicht 
 
 ABLAUF:
 1. vibeedit_status aufrufen. Ist kein Video geladen: open_video mit dem Dateipfad (oder den Nutzer bitten, das Video in die Vorschau zu ziehen).
-2. get_frames, um das Video zu SEHEN, bevor du Objekte markierst. Für Tracking genug Frames im relevanten Zeitraum anfordern (ca. alle 0,5 s).
+2. watch_video, um das GANZE Video zu sehen (Kontaktbögen mit 2 Bildern/s + Szenenliste, dauert ~1 s). Dann für präzises Tracking get_frames mit times im relevanten Abschnitt (alle 0,25–0,5 s). Nie aus wenigen Frames schließen, dass etwas nicht vorkommt.
 3. Änderungen mit add_layer / update_layer / remove_layer / set_globals machen (kleine, gezielte Änderungen statt alles neu).
 4. Mit get_frames(rendered:true) prüfen, ob es gut aussieht, und nachbessern.
 5. Auf Wunsch export_video.
@@ -128,7 +128,7 @@ function broadcast(event, data) {
 const publicVideo = () => S.video && { name: S.video.name, rev: S.video.rev, duration: S.video.duration, width: S.video.width, height: S.video.height, path: S.video.path };
 const agentList = () => [...S.agents.values()].filter((a) => a.name !== 'Du' && Date.now() - a.lastSeen < 45000).map((a) => ({ name: a.name, kind: a.kind, busy: !!a.busy, live: isLive(a) }));
 const isLive = (a) => S.listeners.some((l) => l.agent === a.name) || Date.now() - (a.liveAt || 0) < 15 * 60 * 1000 && !a.liveEnded;
-const liveInfo = () => ({ auto: S.claude ? 'Claude' : null, autoBusy: S.auto.running, listening: [...new Set(S.listeners.map((l) => l.agent))], live: [...S.agents.values()].filter((a) => a.name !== 'Du' && Date.now() - a.lastSeen < 45000 && isLive(a)).map((a) => a.name), queued: S.inbox.length });
+const liveInfo = () => ({ auto: S.claude ? 'Claude' : null, aiMode: aiMode(), autoBusy: S.auto.running, listening: [...new Set(S.listeners.map((l) => l.agent))], live: [...S.agents.values()].filter((a) => a.name !== 'Du' && Date.now() - a.lastSeen < 45000 && isLive(a)).map((a) => a.name), queued: S.inbox.length });
 function fullState() {
   return { project: S.project, rev: S.rev, video: publicVideo(), canUndo: S.undo.length > 0, canRedo: S.redo.length > 0, agents: agentList(), activity: S.activity.slice(-60), chat: S.chat.slice(-80), live: liveInfo(), job: S.job && jobOut(), whisper: !!S.whisper, ffmpeg: !!S.ffmpeg, stats: statsOut(), exportDir: EXPORT_DIR, version: VERSION, setup: { node: process.execPath, mcp: path.join(__dirname, 'mcp.js'), dir: __dirname, platform: process.platform } };
 }
@@ -220,12 +220,34 @@ function detectClaude() {
     execFile(cands[i], ['--version'], { timeout: 8000 }, (err, so) => { if (!err && /claude/i.test(String(so))) done(cands[i]); else next(i + 1); });
   })(0);
 }
-const AUTO_SYS = `Du bist die KI im Video-Editor Vibeedit. Der Nutzer schreibt oder spricht im Vibeedit-Fenster; jede Nachricht kommt von dort. Begrüßungen, Smalltalk und Fragen beantwortest du sofort und kurz, OHNE Tools. Für Änderungen am Video nutzt du ausschließlich die Vibeedit-Tools (mcp__vibeedit__*) – möglichst wenige, gezielte Aufrufe; get_frames nur, wenn du das Bild wirklich sehen musst. Nutze NICHT wait_for_user_request und NICHT reply_to_user – deine Textantwort erscheint automatisch im Chat. Bei längeren Aufträgen report_progress (Prozent). Antworte immer kurz auf Deutsch (1–2 Sätze); nach Änderungen mit Zeitangabe aus den Tool-Antworten, z. B. „Fertig – Vorschau in 0,03 s aktualisiert.“ Stelle keine Rückfragen, wenn eine sinnvolle Annahme möglich ist.\n\n` + INSTRUCTIONS;
+const AUTO_SYS = `Du bist die KI im Video-Editor Vibeedit – ein Profi-Cutter mit scharfem Blick. Der Nutzer schreibt oder spricht im Vibeedit-Fenster; jede Nachricht kommt von dort. Begrüßungen, Smalltalk und reine Fragen beantwortest du sofort und kurz, ohne Tools.
+
+SO ARBEITEST DU BEI JEDEM AUFTRAG, DER DAS BILD BETRIFFT (Objekte/Personen markieren, färben, verfolgen, beschreiben, schneiden, Effekte passend setzen):
+1. watch_video aufrufen (ganzes Video, ohne start/end) – einmal pro Video reicht, solange es sich nicht ändert. Damit siehst du ALLE Szenen mit 2 Bildern/s.
+2. Gehe ALLE Kontaktbögen durch und finde JEDE Stelle, an der das gesuchte Objekt vorkommt – auch kleine, im Hintergrund, teilweise verdeckt, in der Hand, nur kurz. Behaupte nie, etwas sei nicht im Video, bevor du alle Bögen geprüft hast. Ist das Wort mehrdeutig (z. B. „Flasche“ = jede Flasche, Dose, Becher?), nimm die naheliegendste Deutung und markiere alle Treffer.
+3. Für jede Szene mit Treffer: get_frames mit times alle 0,25–0,5 s im Zeitraum dieser Szene (width 640) und schätze Mitte x,y und Größe w,h präzise. Ein Objekt pro Szene/Auftritt (Track endet, wo das Objekt verschwindet oder ein Schnitt kommt).
+4. Ebene setzen (z. B. highlight; „rot machen/färben“ = highlight color "#ff1e1e", shape "ellipse" oder "box", alpha 0.5; „umranden“ = shape "outline").
+5. Kontrolle: get_frames rendered:true an 3–4 Zeitpunkten aus verschiedenen Szenen; sitzt etwas daneben, mit update_layer korrigieren.
+Aufträge gelten fürs GANZE Video, außer der Nutzer nennt eine Stelle („hier“, „jetzt“, „ab Sekunde 10“).
+
+ANTWORT: Nutze NICHT wait_for_user_request und NICHT reply_to_user – deine Textantwort erscheint automatisch im Chat. Bei längeren Aufträgen report_progress (Prozent). Antworte am Ende kurz auf Deutsch (1–3 Sätze): was du gemacht hast (z. B. „Flasche in 3 Szenen rot markiert: 2–6 s, 11–14 s, 20–24 s“) und wie schnell es ging. Stelle keine Rückfragen, wenn eine sinnvolle Annahme möglich ist.\n\n` + INSTRUCTIONS;
 const log = (m) => console.log(`[vibeedit ${new Date().toLocaleString('de-DE')}] ` + m);
 const TOKEN_FILE = path.join(HOME, 'claude-token');
 const AUTH_HELP = 'Claude Code ist auf diesem Mac nicht (mehr) angemeldet. Einmalig im Terminal eingeben:  cd ~/Vibeedit && npm run login  – danach antwortet Claude hier wieder automatisch.';
 const isAuthErr = (t) => /authenticat|oauth|401|log ?in|credential|api key|invalid.*token/i.test(String(t || ''));
-const AUTO_MODEL = process.env.VIBEEDIT_MODEL || 'sonnet';
+const SETTINGS_FILE = path.join(HOME, 'settings.json');
+const settings = (() => { try { return JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch { return {}; } })();
+const aiMode = () => (settings.aiMode === 'fast' ? 'fast' : 'smart');
+// Schlau = stärkstes Modell mit mehr Nachdenken; Schnell = flinkes Modell
+const autoModel = () => process.env.VIBEEDIT_MODEL || (aiMode() === 'fast' ? 'sonnet' : 'opus');
+const autoEffort = () => process.env.VIBEEDIT_EFFORT || (aiMode() === 'fast' ? 'low' : 'medium');
+function setAiMode(mode) {
+  settings.aiMode = mode === 'fast' ? 'fast' : 'smart';
+  try { fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2)); } catch {}
+  // Läuft gerade nichts: sofort mit neuem Modell neu starten (Gespräch bleibt erhalten), sonst nach der Antwort
+  if (S.auto.turn) S.auto.restartAfter = true; else if (S.auto.proc) { try { S.auto.proc.kill('SIGTERM'); } catch {} setTimeout(warmAuto, 600); }
+  broadcast('live', liveInfo());
+}
 // Claude Code läuft dauerhaft im Hintergrund (ein Prozess, Nachrichten per stdin) → kein Kaltstart pro Nachricht.
 function agentProc() {
   const A = S.auto;
@@ -236,7 +258,7 @@ function agentProc() {
   fs.writeFileSync(cfg, JSON.stringify({ mcpServers: { vibeedit: { command: process.execPath, args: [path.join(__dirname, 'mcp.js')], env: { VIBEEDIT_PORT: String(PORT), VIBEEDIT_HOME: HOME } } } }));
   const tools = TOOLS.map((t) => 'mcp__vibeedit__' + t.name).filter((n) => !/wait_for_user_request|reply_to_user/.test(n));
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-    '--model', AUTO_MODEL, '--effort', process.env.VIBEEDIT_EFFORT || 'low',
+    '--model', autoModel(), '--effort', autoEffort(),
     '--system-prompt', AUTO_SYS, '--tools', '', '--setting-sources', '', '--disable-slash-commands',
     '--strict-mcp-config', '--mcp-config', cfg, ...(A.session ? ['--resume', A.session] : []), '--allowedTools', ...tools];
   const env = { ...process.env, PATH: [path.dirname(process.execPath), path.dirname(S.claude), '/opt/homebrew/bin', '/usr/local/bin', process.env.PATH || '/usr/bin:/bin'].join(':') };
@@ -311,6 +333,7 @@ function finishTurn(reply, isErr) {
   for (const m of t.msgs) updateChat(m.id, { status: 'done' });
   log(`Claude-Antwort in ${(ms / 1000).toFixed(1)} s (erste Reaktion ${t.first ? ((t.first - t.t0) / 1000).toFixed(1) + ' s' : '–'}, ${t.tools} Tools)`);
   A.running = false;
+  if (A.restartAfter) { A.restartAfter = false; if (A.proc) { try { A.proc.kill('SIGTERM'); } catch {} } if (!S.inbox.length) setTimeout(warmAuto, 600); }
   deliverInbox();
 }
 function runAuto(msgs) {
@@ -338,6 +361,51 @@ function userMessage(text) {
   S.inbox.push(m);
   deliverInbox();
   return m;
+}
+
+/* ───────────────────────── Video ansehen: Kontaktbögen + Szenen (ffmpeg) ───────────────────────── */
+const FONT_CANDS = ['/System/Library/Fonts/Supplemental/Arial.ttf', '/System/Library/Fonts/Supplemental/Arial Bold.ttf', '/Library/Fonts/Arial.ttf', '/System/Library/Fonts/Geneva.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/usr/share/fonts/opentype/inter/Inter-Regular.otf', 'C:/Windows/Fonts/arial.ttf'];
+const watchFont = () => FONT_CANDS.find((f) => { try { return fs.statSync(f).isFile(); } catch { return false; } });
+async function watchVideo(args = {}) {
+  const v = S.video, d = v.duration || 0;
+  const s0 = M.clamp(M.num(args.start, 0), 0, d), e0 = M.clamp(M.num(args.end, d), s0, d), span = Math.max(0.1, e0 - s0);
+  // Dichte: kurze Videos 2 Bilder/s, lange automatisch weniger (max. ~144 Bilder)
+  let fps = args.fps ? M.clamp(+args.fps, 0.1, 6) : span <= 45 ? 2 : span <= 90 ? 1 : 0.5;
+  fps = Math.min(fps, 144 / span);
+  const portrait = v.height > v.width;
+  const cols = portrait ? 6 : 4, rows = portrait ? 2 : 4, per = cols * rows;
+  const tw = portrait ? 230 : 384, th = Math.round(tw * (v.height / v.width) / 2) * 2;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vibeedit-watch-'));
+  try {
+    const font = watchFont();
+    const label = font ? `,drawtext=fontfile='${font.replace(/\\/g, '/').replace(/:/g, '\\:')}':text='%{eif\\:t+${s0.toFixed(3)}\\:d}.%{eif\\:mod((t+${s0.toFixed(3)})*10\\,10)\\:d}s':x=5:y=5:fontsize=${portrait ? 20 : 22}:fontcolor=white:box=1:boxcolor=black@0.65:boxborderw=4` : '';
+    const grid = `,drawgrid=w=iw/4:h=ih/4:t=1:c=white@0.22`;
+    const mk = (withLabel) => ['-hide_banner', '-loglevel', 'error', '-y', '-ss', s0.toFixed(3), '-t', span.toFixed(3), '-i', v.path, '-an', '-vf', `fps=${fps.toFixed(4)},scale=${tw}:${th}${grid}${withLabel ? label : ''},tile=${cols}x${rows}:padding=4:color=white`, '-q:v', '4', path.join(tmp, 'sheet_%03d.jpg')];
+    // Szenenwechsel parallel erkennen (showinfo schreibt nach stderr)
+    const cuts = [];
+    const scenesDone = new Promise((resolve) => {
+      const p = spawn(S.ffmpeg, ['-hide_banner', '-ss', s0.toFixed(3), '-t', span.toFixed(3), '-i', v.path, '-an', '-vf', "scale=160:-2,select='gt(scene\\,0.3)',showinfo", '-f', 'null', '-']);
+      let buf = ''; p.stderr.on('data', (dd) => { buf += dd; });
+      p.on('close', () => { let m; const re = /pts_time:([0-9.]+)/g; while ((m = re.exec(buf))) cuts.push(+m[1] + s0); resolve(); }); p.on('error', resolve);
+    });
+    let labeled = !!label;
+    try { await run(S.ffmpeg, mk(labeled)); } catch (e) { if (!labeled) throw e; labeled = false; await run(S.ffmpeg, mk(false)); }
+    await scenesDone;
+    const uniq = [...new Set(cuts.map((c) => +c.toFixed(2)))].sort((a, b) => a - b).filter((c, i, a) => c > s0 + 0.2 && c < e0 - 0.2 && (i === 0 || c - a[i - 1] > 0.3));
+    const bounds = [s0, ...uniq, e0];
+    const sceneList = bounds.slice(0, -1).map((b, i) => `Szene ${i + 1}: ${b.toFixed(2)}–${bounds[i + 1].toFixed(2)} s`);
+    const files = fs.readdirSync(tmp).filter((f) => f.endsWith('.jpg')).sort();
+    const total = Math.max(1, Math.round(span * fps));
+    const sheets = files.map((f, i) => {
+      const a = s0 + (i * per) / fps, b = Math.min(e0, s0 + ((i + 1) * per - 1) / fps);
+      return { caption: `Kontaktbogen ${i + 1}/${files.length}: ${a.toFixed(1)}–${b.toFixed(1)} s (Leserichtung: links→rechts, dann nächste Zeile; Abstand ${(1 / fps).toFixed(2)} s${labeled ? '; Zeit steht oben links in jedem Bild' : ''})`, data: fs.readFileSync(path.join(tmp, f)).toString('base64') };
+    });
+    const summary = `🎞️ ${v.name}: ${d.toFixed(2)} s, ${v.width}×${v.height}${portrait ? ' (Hochformat)' : ''}. Angesehen: ${s0.toFixed(1)}–${e0.toFixed(1)} s mit ${fps.toFixed(2)} Bildern/s = ${total} Frames auf ${sheets.length} Kontaktbögen (${cols}×${rows}).\n` +
+      `${sceneList.length} Szene(n) erkannt:\n${sceneList.join('\n')}\n` +
+      `Feines Raster in jedem Bild = Viertel (0.25/0.5/0.75) für Positionen. Koordinaten normalisiert 0..1 (x nach rechts, y nach unten).\n` +
+      `Tipp: Für präzises Tracking danach get_frames mit times im relevanten Abschnitt (z. B. alle 0,25–0,5 s, width 640).`;
+    return { summary, sheets, frames: total };
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 
 /* ───────────────────────── Auto-Untertitel (whisper.cpp, lokal) ───────────────────────── */
@@ -654,6 +722,7 @@ function agentEntry(name) {
 
 /* ───────────────────────── Tools ───────────────────────── */
 const TOOLS = [
+  { name: 'watch_video', description: 'Schaut das GANZE Video in Sekunden an: Kontaktbögen mit sehr vielen Frames (Standard 2 pro Sekunde, jedes Bild mit Zeitstempel oben links und feinem 4×4-Raster für Positionen) plus automatische Szenenliste. IMMER zuerst nutzen, bevor du Objekte suchst, markierst oder sagst, was im Video passiert. Optional start/end für einen Abschnitt, fps für mehr/weniger Dichte (max. 6).', inputSchema: { type: 'object', properties: { start: { type: 'number' }, end: { type: 'number' }, fps: { type: 'number', description: 'Bilder pro Sekunde (Standard: 2 bei kurzen Videos, automatisch weniger bei langen)' } } } },
   { name: 'vibeedit_status', description: 'Zeigt den Zustand des Editors: geladenes Video (Name, Länge, Auflösung), Ebenen, ob die Vorschau offen ist. Immer zuerst aufrufen.', inputSchema: { type: 'object', properties: {} } },
   { name: 'open_video', description: 'Lädt eine Videodatei vom Mac in den Editor (ersetzt das aktuelle Projekt). Öffnet bei Bedarf die Vorschau im Browser.', inputSchema: { type: 'object', properties: { path: { type: 'string', description: 'Absoluter Pfad oder ~/…' } }, required: ['path'] } },
   { name: 'get_frames', description: 'Liefert Standbilder des Videos als Bilder mit Zeitstempel, damit du siehst, was passiert (Positionen für Tracking schätzen). rendered:true zeigt das Ergebnis MIT allen Bearbeitungen (zur Kontrolle).', inputSchema: { type: 'object', properties: { count: { type: 'number', description: 'Anzahl Frames (1–30, Standard 8), gleichmäßig verteilt' }, start: { type: 'number' }, end: { type: 'number' }, times: { type: 'array', items: { type: 'number' }, description: 'Genaue Zeitpunkte statt count' }, rendered: { type: 'boolean' }, width: { type: 'number', description: 'Bildbreite in px (Standard 640)' } } } },
@@ -674,7 +743,7 @@ const TOOLS = [
   { name: 'report_progress', description: 'Zeigt dem Nutzer den Fortschritt als Kreis mit Prozent auf dem Video. Bei längeren Aufträgen zwischendurch aufrufen.', inputSchema: { type: 'object', properties: { percent: { type: 'number', description: '0–100' }, message: { type: 'string', description: 'Kurz, was gerade passiert, z. B. "Markiere Autos 3/8"' } }, required: ['percent'] } },
   { name: 'reply_to_user', description: 'Antwortet dem Nutzer im Chat des Vibeedit-Fensters (Live-Modus) und schließt den Fortschrittskreis ab. Kurz, auf Deutsch, mit Zeitangabe.', inputSchema: { type: 'object', properties: { message: { type: 'string' } }, required: ['message'] } },
 ];
-const TOOL_VERB = { get_frames: 'Schaut sich das Video an…', add_layer: 'Fügt eine Ebene hinzu…', update_layer: 'Passt an…', remove_layer: 'Entfernt Ebenen…', set_globals: 'Ändert Look & Tempo…', set_project: 'Baut das Projekt um…', export_video: 'Exportiert…', auto_captions: 'Erstellt Untertitel…', caption_words: 'Bearbeitet Untertitel…', open_video: 'Öffnet das Video…', undo: 'Macht rückgängig…', redo: 'Stellt wieder her…' };
+const TOOL_VERB = { watch_video: 'Schaut sich das ganze Video an…', get_frames: 'Schaut sich das Video an…', add_layer: 'Fügt eine Ebene hinzu…', update_layer: 'Passt an…', remove_layer: 'Entfernt Ebenen…', set_globals: 'Ändert Look & Tempo…', set_project: 'Baut das Projekt um…', export_video: 'Exportiert…', auto_captions: 'Erstellt Untertitel…', caption_words: 'Bearbeitet Untertitel…', open_video: 'Öffnet das Video…', undo: 'Macht rückgängig…', redo: 'Stellt wieder her…' };
 const PROMPTS = [{ name: 'live', title: 'Vibeedit Live-Modus', description: 'Claude hört auf den Chat im Vibeedit-Fenster (tippen oder sprechen) und bearbeitet jede Anfrage sofort.' }];
 
 const text = (t) => ({ type: 'text', text: t });
@@ -732,6 +801,16 @@ async function callTool(name, args = {}, agentName) {
         await needVideo();
         const v = S.video;
         return { content: [text(`✅ ${v.name} geladen · ${v.duration.toFixed(2)} s · ${v.width}×${v.height}\n⚡ geladen in ${fmtMs(performance.now() - t0)}. Als Nächstes get_frames, um das Video anzusehen.`)] };
+      }
+      case 'watch_video': {
+        await needVideo();
+        if (!S.ffmpeg) throw new Error('watch_video braucht ffmpeg (brew install ffmpeg). Nutze solange get_frames mit count 30 über das ganze Video.');
+        const act = activity({ agent: agent.name, kind: 'analyze', title: 'Schaut das ganze Video an', status: 'running' });
+        const r = await watchVideo(args);
+        activity({ id: act.id, status: 'done', ms: { process: performance.now() - t0 } });
+        const content = [text(r.summary + `\n⚡ ${r.frames} Frames + Szenenanalyse in ${fmtMs(performance.now() - t0)}`)];
+        r.sheets.forEach((sh) => { content.push(text(sh.caption)); content.push({ type: 'image', data: sh.data, mimeType: 'image/jpeg' }); });
+        return { content };
       }
       case 'get_frames': {
         await needVideo();
@@ -984,6 +1063,7 @@ function createServer(TOKEN) {
           }
           case '/api/ui/chat/clear': { S.chat = []; S.inbox = []; broadcast('chat-reset', {}); broadcast('live', liveInfo()); return json(res, 200, {}); }
           case '/api/ui/autocaptions': { const b = await readJson(req); return json(res, 200, await callTool('auto_captions', b, 'Du')); }
+          case '/api/ui/aimode': { const b = await readJson(req); setAiMode(b.mode); return json(res, 200, { mode: aiMode() }); }
           case '/api/ui/stop': { stopAuto(); return json(res, 200, {}); }
           case '/api/ui/newchat': { stopAuto(); S.auto.session = null; setTimeout(warmAuto, 800); S.chat = []; S.inbox = []; broadcast('chat-reset', {}); broadcast('live', liveInfo()); return json(res, 200, {}); }
           case '/api/admin/agent-reload': { S.auto.noToken = false; stopAuto(); setTimeout(warmAuto, 800); return json(res, 200, { ok: true }); }
